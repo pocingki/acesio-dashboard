@@ -200,7 +200,7 @@ curl -X POST -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
 Khusus supervisor: tombol **Integrasi** di pojok kanan atas membuka panel samping dengan 3 langkah.
 
 1. **Sambungkan**: tempel *kode sambungan* dari admin WhatsApp (alamat server WhatsApp terisi otomatis) lalu tekan Sambungkan.
-2. **Pilih yang dikirim**: *Catat kunjungan* (nama, No RM, kunjungan ke-berapa, layanan) dan, bila mau, *ucapan terima kasih* via WhatsApp (maksimal sekali sehari per pelanggan).
+2. **Pilih yang dikirim**: *Catat kunjungan* (nama, No RM, kunjungan ke-berapa, layanan). Acesio tidak mengirim pesan ke pasien; ucapan terima kasih dan survei dikirim oleh WA-AMN.
 3. **Nyalakan**: hanya kunjungan yang dicatat setelah dinyalakan yang dikirim.
 
 Catatan teknis:

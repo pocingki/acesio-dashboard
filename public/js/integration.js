@@ -193,24 +193,14 @@ export function openIntegrationDrawer(onState) {
   }
 
   function chooseView(s) {
-    const text = h('textarea', { class: 'textarea', id: 'intg-thanks', rows: 3, maxlength: 500 }, s.thanks_text);
-    const save = h('button', { class: 'btn btn--sm btn--ghost', type: 'button', onclick: () => run(() => put({ thanks_text: text.value }), { ok: 'Ucapan disimpan' }) }, 'Simpan ucapan');
     return h('div', null,
       h('p', { class: 'hint' }, 'Pilihan bawaan sudah cocok untuk kebanyakan klinik. Boleh langsung lanjut ke langkah 3.'),
       toggle({
         id: 'intg-visit', label: 'Catat kunjungan di chat WhatsApp', on: s.send_visit,
         desc: 'Setiap layanan yang dicatat terapis ikut tampil di profil pelanggan WhatsApp: nama, No RM, kunjungan ke-berapa, dan layanannya. SOAP dan komisi tidak pernah dikirim.',
-        onChange: (on) => run(() => put({ send_visit: on, ...(on ? {} : { send_thanks: false }) })),
+        onChange: (on) => run(() => put({ send_visit: on })),
       }),
-      toggle({
-        id: 'intg-thanks-sw', label: 'Kirim ucapan terima kasih', on: s.send_thanks, disabled: !s.send_visit || !s.can_message,
-        desc: s.can_message
-          ? 'Pesan WhatsApp otomatis, paling banyak sekali sehari per pelanggan. Nyalakan hanya bila pelanggan setuju menerima pesan.'
-          : 'Kunci akses ini belum boleh mengirim pesan WhatsApp. Minta admin WhatsApp Anda menambah izinnya, lalu tekan "Tes sambungan".',
-        onChange: (on) => run(() => put({ send_thanks: on })),
-      }),
-      s.send_thanks ? h('div', { class: 'field intg-thanks' }, h('label', { for: 'intg-thanks' }, 'Isi ucapan'), text,
-        h('p', { class: 'hint' }, 'Tulis {nama} untuk otomatis diganti nama pelanggan.'), save) : null);
+      h('p', { class: 'hint' }, 'Ucapan terima kasih dan survei ke pasien dikirim dari WhatsApp (WA-AMN), bukan dari Acesio.'));
   }
 
   function switchOnView(s) {
@@ -231,7 +221,7 @@ export function openIntegrationDrawer(onState) {
         return h('li', { class: 'intg-item' },
           h('span', { class: `pill pill--${tone}` }, label),
           h('div', null,
-            h('b', null, r.customer || 'Customer'), r.thanks && r.status === 'sent' ? h('span', { class: 'muted' }, ' · plus ucapan') : null,
+            h('b', null, r.customer || 'Customer'),
             h('p', { class: 'hint' }, [r.services, ago(r.at)].filter(Boolean).join(' · ')),
             r.error && r.status !== 'sent' ? h('p', { class: 'intg-err' }, r.error) : null));
       })

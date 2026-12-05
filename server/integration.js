@@ -13,22 +13,20 @@ import { db, tx } from './db.js';
 import { HttpError } from './util.js';
 import { seal, open } from './secretbox.js';
 
-export const DEFAULT_THANKS = 'Halo {nama}, terima kasih sudah berkunjung ke Acesio. Jika ada keluhan setelah sesi, balas pesan ini ya.';
+// Pesan ke pasien (ucapan terima kasih, survei) TIDAK dikirim dari Acesio: semuanya diurus WA-AMN (survei setelah kunjungan).
 const REQUIRED_SCOPES = ['leads:write', 'events:write'];
 const SCOPE_LABEL = {
   'leads:write': 'mengisi data pelanggan',
   'events:write': 'mencatat kunjungan',
-  'messages:send': 'mengirim pesan WhatsApp',
 };
 const RETRY_DELAYS_SEC = [30, 120, 600, 3600, 21600];
 const TIMEOUT_MS = 10_000;
-const STALE_THANKS_MS = 24 * 3600 * 1000;
 
 // ---------------------------------------------------------------- pengaturan
 
 const DEFAULTS = {
   enabled: '0', amnan_url: '', api_key: '', brand: '', app_slug: 'acesio', wa_status: '', scopes: '[]',
-  tested_at: '', last_error: '', last_ok_at: '', send_visit: '1', send_thanks: '0', thanks_text: DEFAULT_THANKS,
+  tested_at: '', last_error: '', last_ok_at: '', send_visit: '1',
 };
 
 function readAll() {
@@ -229,8 +227,6 @@ export async function connect({ code, url, key }) {
   write({
     amnan_url: finalUrl, api_key: seal(finalKey), brand: info.brand, wa_status: info.wa, scopes: JSON.stringify(info.scopes),
     tested_at: new Date().toISOString(), last_error: '',
-    // Ucapan terima kasih mati sendiri bila kunci baru tidak boleh mengirim pesan.
-    send_thanks: info.scopes.includes('messages:send') ? S.send_thanks : '0',
   });
   return { brand: info.brand, wa: info.wa };
 }
@@ -266,20 +262,9 @@ export function update(patch) {
   };
   const connected = !!S.api_key;
   if (patch.send_visit !== undefined) next.send_visit = bool(patch.send_visit, 'send_visit');
-  if (patch.send_thanks !== undefined) next.send_thanks = bool(patch.send_thanks, 'send_thanks');
-  if (patch.thanks_text !== undefined) {
-    const t = String(patch.thanks_text).trim();
-    if (!t || t.length > 500) throw new HttpError(400, 'Isi ucapan harus 1–500 karakter');
-    next.thanks_text = t;
-  }
   if (patch.enabled !== undefined) {
     next.enabled = bool(patch.enabled, 'enabled');
     if (next.enabled === '1' && !connected) throw new HttpError(409, 'Sambungkan ke WhatsApp dulu sebelum menyalakan.');
-  }
-  const merged = { ...S, ...next };
-  if (merged.send_thanks === '1') {
-    if (merged.send_visit !== '1') throw new HttpError(400, 'Ucapan terima kasih butuh "Catat kunjungan" menyala.');
-    if (!scopesOf(merged).includes('messages:send')) throw new HttpError(400, 'Kunci akses ini belum boleh mengirim pesan WhatsApp. Minta admin WhatsApp menambah izinnya.');
   }
   write(next);
   return Object.keys(next);
@@ -298,23 +283,19 @@ export function enqueueVisit({ customer, serviceIds, day }) {
     const visits = db.prepare('SELECT COUNT(DISTINCT batch) AS n FROM records WHERE customer_id = ?').get(customer.id).n;
     const phone = String(customer.phone || '');
     const when = new Date().toISOString();
-    let thanks = 0;
-    if (S.send_thanks === '1' && phoneOk(phone) && scopesOf(S).includes('messages:send')) {
-      const already = db.prepare("SELECT 1 FROM integration_outbox WHERE customer_id = ? AND day = ? AND thanks = 1 AND status IN ('pending','sent')").get(customer.id, day);
-      thanks = already ? 0 : 1;
-    }
-    const payload = { name: customer.name, rm: customer.rm_no || '', services: names, visits, at: when, text: thanks ? S.thanks_text : '' };
+    const payload = { name: customer.name, rm: customer.rm_no || '', services: names, visits, at: when };
     const skipped = !phoneOk(phone);
     db.prepare(`INSERT INTO integration_outbox (uid, created_at, customer_id, day, phone, payload, thanks, status, last_error)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(crypto.randomUUID(), when, customer.id, day, phone, JSON.stringify(payload), thanks, skipped ? 'skipped' : 'pending', skipped ? 'Customer belum punya nomor WA yang valid' : '');
+      .run(crypto.randomUUID(), when, customer.id, day, phone, JSON.stringify(payload), 0, skipped ? 'skipped' : 'pending', skipped ? 'Customer belum punya nomor WA yang valid' : '');
     if (!skipped) kick();
   } catch (err) {
     console.error(`[${new Date().toISOString()}] integrasi: gagal mengantre`, err);
   }
 }
 
-const steps = (row) => (row.thanks ? ['contact', 'event', 'message'] : ['contact', 'event']);
+// Hanya data: kontak (profil + kunjungan) dan kejadian. Kolom outbox.thanks tersisa dari skema lama dan selalu 0.
+const steps = () => ['contact', 'event'];
 const trim500 = (s) => String(s).slice(0, 500);
 
 async function runStep(name, row, p, cfg, S) {
@@ -341,8 +322,7 @@ async function runStep(name, row, p, cfg, S) {
     }
     return r;
   }
-  const first = String(p.name || '').trim();
-  return call(cfg, 'POST', '/api/v1/messages', { phone: row.phone, name: first, text: String(p.text || '').replace(/\{nama\}/gi, first).slice(0, 4000) }, idem());
+  return { status: 0, network: false, json: { error: `Langkah tidak dikenal: ${name}` } };
 }
 
 async function deliver(row, cfg, S) {
@@ -350,7 +330,6 @@ async function deliver(row, cfg, S) {
   try { p = JSON.parse(row.payload); } catch { p = {}; }
   const list = steps(row);
   for (let i = row.done_steps; i < list.length; i++) {
-    if (list[i] === 'message' && Date.now() - Date.parse(row.created_at) > STALE_THANKS_MS) break; // ucapan basi tidak dikirim
     const d = classify(await runStep(list[i], row, p, cfg, S));
     if (d.ok) { db.prepare('UPDATE integration_outbox SET done_steps = ? WHERE id = ?').run(i + 1, row.id); continue; }
     if (d.skip) {
@@ -474,10 +453,10 @@ export function state() {
     sent_24h: n("SELECT COUNT(*) AS n FROM integration_outbox WHERE status = 'sent' AND sent_at >= ?", day),
     last_ok_at: S.last_ok_at || '',
   };
-  const recent = db.prepare('SELECT id, created_at, status, attempts, last_error, payload, thanks FROM integration_outbox ORDER BY id DESC LIMIT 8').all().map((r) => {
+  const recent = db.prepare('SELECT id, created_at, status, attempts, last_error, payload FROM integration_outbox ORDER BY id DESC LIMIT 8').all().map((r) => {
     let p = {};
     try { p = JSON.parse(r.payload); } catch { /* abaikan */ }
-    return { id: r.id, at: r.created_at, status: r.status, error: r.last_error, customer: p.name || '', services: (p.services || []).join(', '), thanks: !!r.thanks };
+    return { id: r.id, at: r.created_at, status: r.status, error: r.last_error, customer: p.name || '', services: (p.services || []).join(', ') };
   });
   const connected = !!(S.api_key && key);
   const enabled = connected && S.enabled === '1';
@@ -486,10 +465,10 @@ export function state() {
   return {
     status, connected, enabled,
     url: connected ? S.amnan_url : '', key_hint: connected ? hintOf(key) : '', brand: S.brand,
-    wa_status: S.wa_status, scopes, can_message: scopes.includes('messages:send'),
+    wa_status: S.wa_status, scopes,
     missing_scopes: missingOf(scopes).map((s) => SCOPE_LABEL[s] || s),
     tested_at: S.tested_at, last_error: S.last_error,
-    send_visit: S.send_visit === '1', send_thanks: S.send_thanks === '1', thanks_text: S.thanks_text,
+    send_visit: S.send_visit === '1',
     stats, recent,
     // Arah sebaliknya (WhatsApp membaca data customer Acesio) memakai kunci yang dibuat di dashboard (atau BOT_API_KEY di .env).
     amnan_can_read: botKeyInfo().active,

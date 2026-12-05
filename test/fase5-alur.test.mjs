@@ -141,10 +141,9 @@ test('sambungan API: kunci salah ditolak, sambungan benar tersimpan tanpa memboc
   assert.equal(ok.json.connected, true);
   assert.equal(ok.json.brand, 'Klinik Fase 5');
   assert.ok(!ok.text.includes(WA_KEY.slice(-12)), 'kunci bocor ke respons');
-  const on = await post('/api/sv/integration', { enabled: true, send_visit: true, send_thanks: true, thanks_text: 'Halo {nama}, terima kasih.' }, sv, 'PUT');
+  const on = await post('/api/sv/integration', { enabled: true, send_visit: true }, sv, 'PUT');
   assert.equal(on.status, 200, on.text);
-  assert.equal(on.json.send_thanks, true);
-  assert.equal(on.json.thanks_text, 'Halo {nama}, terima kasih.');
+  assert.equal(on.json.enabled, true);
   const audit = await srv.call('/api/sv/audit?action=integration.connect', { cookie: sv.cookie });
   assert.equal(audit.status, 200);
   assert.ok(audit.json.rows.some((a) => a.action === 'integration.connect'));
@@ -185,19 +184,17 @@ test('workflow harian: jadwal, SOAP gagal di tengah, dua approve terpisah, komis
   assert.equal(changed.status, 200, changed.text);
   assert.equal(recordCount().n, 1, 'ubah ketepatan waktu tidak menambah transaksi');
 
-  await waitFor(() => seen.filter((x) => x.path === '/api/v1/messages').length === 1);
+  await waitFor(() => seen.some((x) => x.path === '/api/v1/events'));
   const contact = seen.find((x) => x.path.startsWith('/api/v1/contacts/'));
   const event = seen.find((x) => x.path === '/api/v1/events');
-  const msg = seen.find((x) => x.path === '/api/v1/messages');
+  assert.equal(seen.filter((x) => x.path === '/api/v1/messages').length, 0, 'Acesio tidak mengirim pesan ke pasien');
   assert.equal(contact.path, '/api/v1/contacts/6281234567801');
   assert.equal(contact.body.name, 'Siti Aminah');
   assert.equal(contact.body.data.rmNo, 'RM-F5-1');
   assert.equal(contact.body.data.visits, 1);
   assert.equal(event.body.phone, '6281234567801');
   assert.equal(event.body.type, 'acesio.visit_recorded');
-  assert.equal(msg.body.phone, '6281234567801');
-  assert.equal(msg.body.text, 'Halo Siti Aminah, terima kasih.');
-  assert.ok(contact.idem && event.idem && msg.idem);
+  assert.ok(contact.idem && event.idem);
   const blob = JSON.stringify(seen) + JSON.stringify(outbox());
   assert.ok(!blob.includes(SOAP) && !blob.includes(MEDICAL), 'SOAP bocor ke WhatsApp atau antrean');
 
@@ -212,8 +209,6 @@ test('workflow harian: jadwal, SOAP gagal di tengah, dua approve terpisah, komis
   assert.deepEqual(detail.json.visits[0].services, ['Fisioterapi']);
   const listed = await srv.call('/api/staff/customers?q=RM-F5-1', { cookie: sv.cookie });
   assert.ok(listed.text.includes('Siti Aminah'));
-  const again = await srv.call('/api/sv/integration', { cookie: sv.cookie });
-  assert.equal(again.json.thanks_text, 'Halo {nama}, terima kasih.');
   const log = await srv.call('/api/sv/audit?action=schedule.approve', { cookie: sv.cookie });
   assert.equal(log.status, 200);
   assert.ok(!log.text.includes(SOAP));
@@ -410,7 +405,7 @@ test('timeout dan server mati tidak menggagalkan pencatatan dan tidak membekukan
   gate.mode = 'ok';
 });
 
-test('nomor tidak valid tidak dikirim; ucapan kosong ditolak sebelum disimpan', async () => {
+test('nomor tidak valid tidak dikirim', async () => {
   gate.mode = 'ok';
   const before = seen.length;
   await customer('RM-F5-NOPHONE', { name: 'Tanpa Nomor', phone: '' });
@@ -425,7 +420,4 @@ test('nomor tidak valid tidak dikirim; ucapan kosong ditolak sebelum disimpan', 
   assert.equal(row.status, 'skipped');
   await new Promise((r) => setTimeout(r, 600));
   assert.equal(seen.length, before);
-  const bad = await post('/api/sv/integration', { thanks_text: '' }, sv, 'PUT');
-  assert.equal(bad.status, 400);
-  assert.equal((await state()).thanks_text, 'Halo {nama}, terima kasih.');
 });

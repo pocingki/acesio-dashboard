@@ -159,7 +159,7 @@ test('kunjungan terkirim ke WhatsApp: data pelanggan + catatan kejadian, tanpa S
     assert.ok(!JSON.stringify(fake.seen).includes(text), `SOAP bocor ke WhatsApp: ${text}`);
     assert.ok(!queued.includes(text), `SOAP bocor ke outbox: ${text}`);
   }
-  assert.equal(fake.seen.length, 2, 'ucapan terima kasih mati secara bawaan');
+  assert.equal(fake.seen.length, 2, 'hanya kontak + kejadian, tanpa pesan');
 
   const s = await waitFor(async () => { const x = await state(); return x.stats.sent_24h === 1 && x; });
   assert.equal(s.stats.pending, 0);
@@ -179,21 +179,17 @@ test('awalan kejadian mengikuti nama aplikasi pada kunci WhatsApp (menyesuaikan 
   assert.deepEqual(fake.seen.filter((x) => x.path === '/api/v1/events').map((e) => e.body.type), ['klinik.visit_recorded']);
 });
 
-test('ucapan terima kasih: opsional, {nama} terisi, hanya sekali per pelanggan per hari', async () => {
+test('tidak ada pesan dari Acesio: kunjungan hanya mengirim kontak + kejadian; pengaturan ucapan diabaikan', async () => {
   fake.seen.length = 0;
-  let r = await post('/api/sv/integration', { send_thanks: true, thanks_text: 'Halo {nama}, terima kasih ya.' }, sv, 'PUT');
+  const r = await post('/api/sv/integration', { send_thanks: true, thanks_text: 'Halo {nama}' }, sv, 'PUT');
   assert.equal(r.status, 200, r.text);
-  assert.equal(r.json.send_thanks, true);
+  assert.equal('send_thanks' in r.json, false);
+  assert.equal('thanks_text' in r.json, false);
   const rmNo = await newCustomer({ phone: '0812-3456-7004', name: 'Rina' });
   await visit(rmNo, [1]);
-  await visit(rmNo, [2]);
-  await waitFor(() => fake.seen.filter((x) => x.path === '/api/v1/events').length >= 2);
+  await waitFor(() => fake.seen.filter((x) => x.path === '/api/v1/events').length >= 1);
   await new Promise((r2) => setTimeout(r2, 500));
-  const msgs = fake.seen.filter((x) => x.path === '/api/v1/messages');
-  assert.equal(msgs.length, 1);
-  assert.equal(msgs[0].body.text, 'Halo Rina, terima kasih ya.');
-  assert.equal(msgs[0].body.phone, '6281234567004');
-  await post('/api/sv/integration', { send_thanks: false }, sv, 'PUT');
+  assert.equal(fake.seen.filter((x) => x.path === '/api/v1/messages').length, 0);
 });
 
 test('WhatsApp mati: pencatatan tetap berhasil, kiriman menunggu lalu terkirim; gagal tetap bisa dikirim ulang', async () => {
@@ -248,8 +244,5 @@ test('tes sambungan ulang melaporkan masalah dengan bahasa awam', async () => {
   fake.scopes = ['leads:write', 'events:write'];
   const ok = await post('/api/sv/integration/test', {});
   assert.equal(ok.json.test.ok, true);
-  assert.equal(ok.json.can_message, false);
-  const bad = await post('/api/sv/integration', { send_thanks: true }, sv, 'PUT');
-  assert.equal(bad.status, 400);
-  assert.match(bad.json.error, /mengirim pesan/);
+  assert.equal('can_message' in ok.json, false);
 });

@@ -51,4 +51,4 @@ Antrean `integration_outbox` ditulis dalam transaksi yang sama dengan pencatatan
 
 Kunci akses disegel di database. Kunci enkripsi ada di `DATA_DIR/integration.key`, terpisah dari backup `.db`. Respons dan log audit tidak menampilkan kunci.
 
-Kontrak panggilan: `GET /api/v1/ping`, `PUT /api/v1/contacts/{phone}`, `POST /api/v1/events`, `POST /api/v1/messages`. Izin yang diminta: `leads:write`, `events:write`, dan `messages:send` bila ucapan dinyalakan.
+Kontrak panggilan: `GET /api/v1/ping`, `PUT /api/v1/contacts/{phone}`, `POST /api/v1/events`. Izin yang diminta: `leads:write` dan `events:write`. Acesio tidak mengirim pesan (`messages:send` tidak dipakai); pesan ke pasien diurus WA-AMN.

@@ -60,3 +60,14 @@ test('cabut: kembali ke kunci .env; hanya supervisor yang boleh', async () => {
   assert.equal(r.json.bot_key.source, 'env');
   assert.equal((await bot(ENV_KEY)).status, 200);
 });
+
+test('tanpa kunci bot: /api/bot/* ditolak 503, juga dari localhost dan di mode development', async () => {
+  const s = await startServer({ env: { NODE_ENV: 'development', BOT_API_KEY: undefined } });
+  try {
+    for (const p of ['/api/bot/services', '/api/bot/customers?q=ab', '/api/bot/slots?date=2026-01-01']) {
+      const r = await s.call(p);
+      assert.equal(r.status, 503, `${p} -> ${r.status}`);
+      assert.match(r.json?.error || '', /kunci bot/);
+    }
+  } finally { await s.stop(); }
+});

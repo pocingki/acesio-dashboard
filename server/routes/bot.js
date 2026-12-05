@@ -33,11 +33,9 @@ function rememberBlock(ip, retryAfterSec) {
 export function botKeyValid(req) {
   const dashHash = botKeyHash(); // kunci buatan dashboard didahulukan; BOT_API_KEY .env jadi cadangan
   const expected = dashHash || process.env.BOT_API_KEY;
-  if (!expected) {
-    const ip0 = clientIp(req);
-    if (process.env.NODE_ENV !== 'production' && (ip0 === '127.0.0.1' || ip0 === '::1' || ip0 === 'localhost')) return true;
-    throw new HttpError(503, 'Integrasi bot belum aktif (BOT_API_KEY belum diisi)');
-  }
+  // Tanpa kunci = integrasi mati, juga untuk localhost. Pengecualian localhost dulu berbahaya: di balik tunnel/proxy
+  // pada mesin yang sama, semua permintaan dari internet terlihat datang dari 127.0.0.1.
+  if (!expected) throw new HttpError(503, 'Integrasi bot belum aktif: buat kunci bot di panel Integrasi (atau isi BOT_API_KEY).');
   const ip = clientIp(req);
   const until = blockedUntil.get(ip);
   if (until) {
