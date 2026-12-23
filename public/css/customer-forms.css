@@ -1,0 +1,17 @@
+/* Form customer di dashboard: panel di detail jadwal, pernyataan, menu Kritik & Saran, teks pernyataan. */
+.cf-panel { display: grid; gap: 10px; margin: 16px 0; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--blue-50); }
+.cf-panel .sch-sub { margin: 0; }
+.cf-panel__row { display: flex; gap: 10px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
+.cf-panel__row .pill { margin-left: 4px; }
+.cf-text { white-space: pre-line; }
+.cf-signature { display: block; max-width: 100%; width: 420px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.cf-low { color: var(--danger); font-weight: 700; }
+.cf-settings { display: grid; gap: 12px; padding: 18px; background: #fff; border: 1px solid var(--line); border-radius: 16px; }
+.cf-textarea { min-height: 360px; line-height: 1.55; }
+@media print {
+  body > *:not(.overlay) { display: none !important; }
+  .overlay { position: static !important; background: none !important; }
+  .modal { box-shadow: none !important; max-height: none !important; width: auto !important; }
+  .modal__head .icon-btn, .modal__actions { display: none !important; }
+}
+.cf-panel__item { display: grid; gap: 4px; padding-top: 8px; border-top: 1px solid var(--line); }

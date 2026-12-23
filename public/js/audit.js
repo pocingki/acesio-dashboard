@@ -27,6 +27,10 @@ export const ACTION_LABEL = {
   'integration.update': ['Ubah integrasi', ''],
   'integration.retry': ['Kirim ulang integrasi', ''],
   'integration.disconnect': ['Putus WhatsApp', 'late'],
+  'form.link_create': ['Buat link form customer', ''],
+  'consent.sign': ['Pernyataan ditandatangani', 'ok'],
+  'consent.text_update': ['Ubah teks pernyataan', 'wait'],
+  'feedback.update': ['Tindak lanjut kritik', ''],
 };
 export const actionLabel = (a) => ACTION_LABEL[a]?.[0] || String(a || '–');
 

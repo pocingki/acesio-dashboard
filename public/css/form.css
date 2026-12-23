@@ -1,0 +1,62 @@
+/* Halaman form untuk customer (HP): Form Pernyataan dan Kritik & Saran. Berdiri sendiri, tanpa app.css. */
+:root {
+  --blue-900: #0a2670; --blue-700: #0f3ba8; --blue-600: #1a50d4; --blue-100: #e4ecff; --blue-50: #f2f6ff;
+  --ink: #0e1a3a; --muted: #56638a; --line: #d9e3f8; --bg: #f3f6fc; --ok: #0b7a43; --danger: #cf2c3a; --field: #8390b8;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; font-family: var(--sans); color: var(--ink); background: var(--bg); line-height: 1.55; }
+h1, h2 { font-family: var(--serif); line-height: 1.2; margin: 0; }
+p { margin: 0; }
+button, input, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 3px solid var(--blue-600); outline-offset: 2px; }
+
+.cf-head { background: var(--blue-900); color: #fff; padding: 14px 18px calc(14px + env(safe-area-inset-top, 0px)); display: flex; flex-direction: column; }
+.cf-brand { font-family: var(--serif); font-size: 1.5rem; font-weight: 700; letter-spacing: .02em; }
+.cf-sub { font-size: .78rem; opacity: .85; }
+.cf-main { max-width: 640px; margin: 0 auto; padding: 20px 16px 48px; display: grid; gap: 16px; }
+.cf-muted { color: var(--muted); }
+.cf-card { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 18px; display: grid; gap: 12px; }
+.cf-card h1 { font-size: 1.45rem; }
+.cf-card h2 { font-size: 1.1rem; }
+.cf-step { font-size: .78rem; font-weight: 700; color: var(--blue-700); text-transform: uppercase; letter-spacing: .06em; }
+.cf-text { white-space: pre-line; font-size: .95rem; }
+.cf-hint { font-size: .85rem; color: var(--muted); }
+
+.cf-checks { display: grid; gap: 8px; }
+.cf-check { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1.5px solid var(--line); border-radius: 12px; cursor: pointer; }
+.cf-check input { width: 22px; height: 22px; margin: 1px 0 0; flex: none; accent-color: var(--blue-700); }
+.cf-check:has(input:checked) { border-color: var(--blue-600); background: var(--blue-50); }
+.cf-check--agree { border-color: var(--blue-700); }
+
+.cf-label { font-weight: 700; font-size: .92rem; }
+.cf-input, .cf-area { width: 100%; border: 1.5px solid var(--field); border-radius: 12px; padding: 10px 12px; background: #fff; }
+.cf-input { height: 46px; }
+.cf-area { min-height: 96px; resize: vertical; }
+.cf-field { display: grid; gap: 6px; }
+.cf-radio { display: flex; gap: 8px; flex-wrap: wrap; }
+.cf-radio label { display: inline-flex; gap: 6px; align-items: center; padding: 8px 12px; border: 1.5px solid var(--line); border-radius: 999px; cursor: pointer; }
+.cf-radio label:has(input:checked) { border-color: var(--blue-600); background: var(--blue-50); }
+
+.cf-sign { position: relative; border: 1.5px dashed var(--field); border-radius: 12px; background: #fff; touch-action: none; }
+.cf-sign canvas { display: block; width: 100%; height: 190px; border-radius: 12px; cursor: crosshair; }
+.cf-sign__hint { position: absolute; inset: auto 0 10px; text-align: center; font-size: .82rem; color: var(--muted); pointer-events: none; }
+.cf-sign__line { position: absolute; left: 16px; right: 16px; bottom: 34px; border-top: 1px solid var(--line); pointer-events: none; }
+.cf-row { display: flex; gap: 8px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
+
+.cf-stars { display: flex; gap: 6px; }
+.cf-star { width: 48px; height: 48px; border-radius: 12px; border: 1.5px solid var(--line); background: #fff; font-size: 1.5rem; line-height: 1; cursor: pointer; color: #b7c0dc; }
+.cf-star[aria-checked="true"], .cf-star.is-lit { color: #f2a900; border-color: #f2c14e; background: #fff8e6; }
+.cf-star-label { font-size: .85rem; color: var(--muted); min-height: 1.3em; }
+
+.cf-btn { display: inline-flex; align-items: center; justify-content: center; height: 50px; padding: 0 20px; border-radius: 12px; border: 1.5px solid transparent; font-weight: 700; cursor: pointer; }
+.cf-btn--primary { background: var(--blue-700); color: #fff; width: 100%; font-size: 1.02rem; }
+.cf-btn--primary:disabled { opacity: .55; cursor: not-allowed; }
+.cf-btn--ghost { background: #fff; border-color: var(--line); color: var(--blue-700); height: 38px; padding: 0 14px; font-size: .9rem; }
+.cf-error { color: var(--danger); font-weight: 600; font-size: .92rem; }
+.cf-done { text-align: center; padding: 28px 18px; }
+.cf-done__icon { width: 64px; height: 64px; border-radius: 50%; margin: 0 auto 8px; display: grid; place-items: center; background: #e5f5ec; color: var(--ok); font-size: 2rem; font-weight: 700; }
+.cf-done--warn .cf-done__icon { background: #fdecee; color: var(--danger); }
+.cf-form { display: grid; gap: 16px; }

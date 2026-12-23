@@ -12,6 +12,7 @@ export const NOTIFICATION_TYPES = Object.freeze({
   tugas_dibatalkan: 'tugas_dibatalkan',
   perlu_approve: 'perlu_approve',
   pengajuan_baru: 'pengajuan_baru',
+  kritik_baru: 'kritik_baru',
 });
 
 // Judul baku tiap tipe.
@@ -24,6 +25,7 @@ export const NOTIFICATION_TITLES = Object.freeze({
   tugas_dibatalkan: 'Tugas dibatalkan',
   perlu_approve: 'Perlu approve terapis',
   pengajuan_baru: 'Pengajuan baru dari WhatsApp',
+  kritik_baru: 'Kritik & saran baru',
 });
 
 // Hanya INSERT. Ikut transaksi yang sedang berjalan dan tidak pernah melempar error ke pemanggil:

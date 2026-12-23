@@ -200,7 +200,21 @@ export function openIntegrationDrawer(onState) {
         desc: 'Setiap layanan yang dicatat terapis ikut tampil di profil pelanggan WhatsApp: nama, No RM, kunjungan ke-berapa, dan layanannya. SOAP dan komisi tidak pernah dikirim.',
         onChange: (on) => run(() => put({ send_visit: on })),
       }),
-      h('p', { class: 'hint' }, 'Ucapan terima kasih dan survei ke pasien dikirim dari WhatsApp (WA-AMN), bukan dari Acesio.'));
+      toggle({
+        id: 'intg-forms', label: 'Kirim form ke customer lewat WhatsApp', on: s.send_forms,
+        desc: 'Link Form Pernyataan dikirim saat jadwal dibuat (bila customer belum punya pernyataan yang berlaku), dan link Kritik & Saran setelah jadwal selesai (malam hari ditunda ke 08.00). Status kirim, dibuka, dan diisi tampil di detail jadwal dan menu Status Form.',
+        onChange: (on) => run(() => put({ send_forms: on })),
+      }),
+      s.send_forms && !s.can_send_forms
+        ? h('p', { class: 'intg-err' }, 'Kunci WhatsApp ini belum boleh mengirim pesan (izin messages:send). Minta admin WA-AMN menambah izin itu, lalu tekan Tes sambungan.')
+        : null,
+      s.send_forms && !s.public_url
+        ? h('p', { class: 'intg-err' }, 'Alamat internet Acesio belum diisi (PUBLIC_URL di .env, mis. https://acesio.klinikanda.id). Tanpa itu link tidak bisa dibuka customer, jadi form belum dikirim.')
+        : null,
+      s.send_forms
+        ? h('p', { class: 'hint' }, 'Di luar 24 jam sejak chat terakhir customer, WhatsApp resmi mewajibkan template. Atur template "form pernyataan" dan "kritik & saran" di WA-AMN: Pengaturan > Template WhatsApp (placeholder {link}).')
+        : null,
+      null);
   }
 
   function switchOnView(s) {

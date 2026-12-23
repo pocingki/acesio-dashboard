@@ -29,7 +29,7 @@ add('POST', '/api/sv/integration/test', 'sv', async () => {
 
 add('PUT', '/api/sv/integration', 'sv', ({ req, user, body }) => {
   if (!isObj(body)) throw new HttpError(400, 'Data tidak valid');
-  const changed = I.update({ enabled: body.enabled, send_visit: body.send_visit });
+  const changed = I.update({ enabled: body.enabled, send_visit: body.send_visit, send_forms: body.send_forms });
   if (changed.length) audit(req, user, 'integration.update', Object.fromEntries(changed.map((k) => [k, body[k]])));
   return I.state();
 }, { limit: 16 * 1024 });

@@ -4,6 +4,7 @@
 // paling lambat 23.00 WIB; tugas lalu menunggu approve admin/supervisor, lalu Selesai. Tidak ada yang mulai otomatis.
 // Modul ini tidak menyentuh document/window saat dimuat.
 import { api } from './api.js';
+import { consentGuard } from './customer-forms.js';
 import { h, icon, emptyState, fmtNum, todayInTz, toast } from './ui.js';
 import { schedulePill, fmtTimeRange, fmtLongDay, servicesSummary } from './schedule-ui.js';
 
@@ -64,6 +65,7 @@ export function homeView(main, user, ctx, { goTo }) {
 
   async function mulai(s, btn) {
     if (starting.has(s.id)) return;
+    if (!(await consentGuard(s)) || !ctx.isCurrent()) return;
     starting.add(s.id);
     btn.disabled = true;
     try {

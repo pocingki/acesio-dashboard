@@ -13,7 +13,7 @@ import { db, tx } from './db.js';
 import { HttpError } from './util.js';
 import { seal, open } from './secretbox.js';
 
-// Pesan ke pasien (ucapan terima kasih, survei) TIDAK dikirim dari Acesio: semuanya diurus WA-AMN (survei setelah kunjungan).
+// Pesan ke pasien dari Acesio hanya link Form Pernyataan dan Kritik & Saran, dan tetap dikirim lewat WA-AMN (/api/v1/messages).
 const REQUIRED_SCOPES = ['leads:write', 'events:write'];
 const SCOPE_LABEL = {
   'leads:write': 'mengisi data pelanggan',
@@ -26,7 +26,7 @@ const TIMEOUT_MS = 10_000;
 
 const DEFAULTS = {
   enabled: '0', amnan_url: '', api_key: '', brand: '', app_slug: 'acesio', wa_status: '', scopes: '[]',
-  tested_at: '', last_error: '', last_ok_at: '', send_visit: '1',
+  tested_at: '', last_error: '', last_ok_at: '', send_visit: '1', send_forms: '1',
 };
 
 function readAll() {
@@ -262,6 +262,7 @@ export function update(patch) {
   };
   const connected = !!S.api_key;
   if (patch.send_visit !== undefined) next.send_visit = bool(patch.send_visit, 'send_visit');
+  if (patch.send_forms !== undefined) next.send_forms = bool(patch.send_forms, 'send_forms');
   if (patch.enabled !== undefined) {
     next.enabled = bool(patch.enabled, 'enabled');
     if (next.enabled === '1' && !connected) throw new HttpError(409, 'Sambungkan ke WhatsApp dulu sebelum menyalakan.');
@@ -294,13 +295,66 @@ export function enqueueVisit({ customer, serviceIds, day }) {
   }
 }
 
+// ---------------------------------------------------------------- link form ke customer (Form Pernyataan, Kritik & Saran)
+// Dikirim lewat POST /api/v1/messages di WA-AMN (scope messages:send). WA-AMN memilih pesan biasa (customer chat
+// dalam 24 jam) atau template Watzap consentForm/feedbackForm (di luar 24 jam).
+export const FORM_SCOPE = 'messages:send';
+
+/** Bisa mengirim otomatis? -> { ready, reason } (reason dalam bahasa awam untuk dashboard). */
+export function formSendReady() {
+  const S = readAll();
+  if (!S.api_key) return { ready: false, reason: 'Acesio belum tersambung ke WhatsApp (menu Integrasi).' };
+  if (S.enabled !== '1') return { ready: false, reason: 'Integrasi WhatsApp belum dinyalakan (menu Integrasi).' };
+  if (S.send_forms !== '1') return { ready: false, reason: 'Kirim form ke customer dimatikan di menu Integrasi.' };
+  if (!scopesOf(S).includes(FORM_SCOPE)) return { ready: false, reason: 'Kunci WhatsApp belum boleh mengirim pesan (izin messages:send). Minta admin WA-AMN memberi izin itu, lalu tekan Uji sambungan.' };
+  return { ready: true, reason: '' };
+}
+
+// Dipanggil DI DALAM transaksi pembuatan link. Tidak pernah melempar; mengembalikan id antrean atau null.
+// notBefore (ms): jangan kirim sebelum waktu ini (mis. jam tenang malam hari).
+export function enqueueFormMessage({ linkId, customerId, name, phone, day, text, template, vars, notBefore = 0 }) {
+  try {
+    const skipped = !phoneOk(phone);
+    const info = db.prepare(`INSERT INTO integration_outbox (uid, created_at, customer_id, day, phone, payload, thanks, status, next_at, last_error, kind, link_id)
+      VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'form', ?)`).run(
+      crypto.randomUUID(), new Date().toISOString(), customerId, day || '', String(phone || ''),
+      JSON.stringify({ name, text, template, vars }), skipped ? 'skipped' : 'pending', Number(notBefore) || 0,
+      skipped ? 'Customer belum punya nomor WA yang valid' : '', linkId,
+    );
+    const id = Number(info.lastInsertRowid);
+    syncFormLink({ id, kind: 'form', link_id: linkId });
+    if (!skipped) kick();
+    return id;
+  } catch (err) {
+    console.error(`[${new Date().toISOString()}] integrasi: gagal mengantre link form`, err);
+    return null;
+  }
+}
+
+const LINK_STATUS = { pending: 'antre', sent: 'terkirim', failed: 'gagal', skipped: 'dilewati' };
+// Salin status antrean ke link form (dashboard membaca dari link). via = 'text' | 'template' dari WA-AMN.
+function syncFormLink(row, via = '') {
+  if (row.kind !== 'form' || !row.link_id) return;
+  const o = db.prepare('SELECT status, last_error, sent_at, attempts FROM integration_outbox WHERE id = ?').get(row.id);
+  if (!o) return;
+  const err = o.status === 'pending' && o.attempts > 0 ? o.last_error : (o.status === 'failed' || o.status === 'skipped' ? o.last_error : '');
+  db.prepare(`UPDATE customer_form_links SET send_status = ?, send_error = ?, sent_at = ?, outbox_id = ?${via ? ', send_via = ?' : ''} WHERE id = ?`)
+    .run(...[LINK_STATUS[o.status] || o.status, err, o.sent_at || '', row.id, ...(via ? [via] : []), row.link_id]);
+}
+
 // Hanya data: kontak (profil + kunjungan) dan kejadian. Kolom outbox.thanks tersisa dari skema lama dan selalu 0.
-const steps = () => ['contact', 'event'];
+// Link form: satu langkah, kirim pesan.
+const steps = (row) => (row?.kind === 'form' ? ['message'] : ['contact', 'event']);
 const trim500 = (s) => String(s).slice(0, 500);
 
 async function runStep(name, row, p, cfg, S) {
   const slug = S.app_slug || 'acesio';
   const idem = (suffix = '') => `${row.uid}-${name}${suffix}`;
+  if (name === 'message') {
+    const body = { phone: row.phone, name: p.name, text: p.text };
+    if (p.template) { body.template = p.template; body.vars = p.vars || {}; }
+    return call(cfg, 'POST', '/api/v1/messages', body, idem());
+  }
   if (name === 'contact') {
     return call(cfg, 'PUT', `/api/v1/contacts/${row.phone}`, {
       name: p.name,
@@ -329,11 +383,18 @@ async function deliver(row, cfg, S) {
   let p;
   try { p = JSON.parse(row.payload); } catch { p = {}; }
   const list = steps(row);
+  let via = '';
   for (let i = row.done_steps; i < list.length; i++) {
-    const d = classify(await runStep(list[i], row, p, cfg, S));
-    if (d.ok) { db.prepare('UPDATE integration_outbox SET done_steps = ? WHERE id = ?').run(i + 1, row.id); continue; }
+    const res = await runStep(list[i], row, p, cfg, S);
+    const d = classify(res);
+    if (d.ok) {
+      if (list[i] === 'message') via = String(res.json?.via || 'text');
+      db.prepare('UPDATE integration_outbox SET done_steps = ? WHERE id = ?').run(i + 1, row.id);
+      continue;
+    }
     if (d.skip) {
       db.prepare("UPDATE integration_outbox SET status = 'skipped', last_error = ? WHERE id = ?").run(d.msg, row.id);
+      syncFormLink(row);
       return { link: false };
     }
     if (d.auth) write({ last_error: d.msg });
@@ -344,10 +405,14 @@ async function deliver(row, cfg, S) {
       const next = Date.now() + RETRY_DELAYS_SEC[attempts - 1] * 1000;
       db.prepare('UPDATE integration_outbox SET attempts = ?, next_at = ?, last_error = ? WHERE id = ?').run(attempts, next, d.msg, row.id);
     }
+    syncFormLink(row);
     return { link: !!d.link };
   }
   const now = new Date().toISOString();
-  db.prepare("UPDATE integration_outbox SET status = 'sent', sent_at = ?, last_error = '' WHERE id = ?").run(now, row.id);
+  // Link form: isi pesan (berisi link) tidak perlu disimpan lagi setelah terkirim.
+  const keep = row.kind === 'form' ? JSON.stringify({ name: p.name, template: p.template || '' }) : row.payload;
+  db.prepare("UPDATE integration_outbox SET status = 'sent', sent_at = ?, last_error = '', payload = ? WHERE id = ?").run(now, keep, row.id);
+  syncFormLink(row, via);
   write({ last_ok_at: now, last_error: '' });
   return { link: false };
 }
@@ -399,7 +464,9 @@ export function stopWorker() {
 }
 
 export function retryFailed() {
+  const ids = db.prepare("SELECT id, kind, link_id FROM integration_outbox WHERE status = 'failed'").all();
   const r = db.prepare("UPDATE integration_outbox SET status = 'pending', attempts = 0, next_at = 0, last_error = '' WHERE status = 'failed'").run();
+  for (const row of ids) syncFormLink(row);
   if (r.changes) kick();
   return Number(r.changes);
 }
@@ -453,10 +520,12 @@ export function state() {
     sent_24h: n("SELECT COUNT(*) AS n FROM integration_outbox WHERE status = 'sent' AND sent_at >= ?", day),
     last_ok_at: S.last_ok_at || '',
   };
-  const recent = db.prepare('SELECT id, created_at, status, attempts, last_error, payload FROM integration_outbox ORDER BY id DESC LIMIT 8').all().map((r) => {
+  const FORM_LABEL = { consentForm: 'Link Form Pernyataan', feedbackForm: 'Link Kritik & Saran' };
+  const recent = db.prepare('SELECT id, created_at, status, attempts, last_error, payload, kind FROM integration_outbox ORDER BY id DESC LIMIT 8').all().map((r) => {
     let p = {};
     try { p = JSON.parse(r.payload); } catch { /* abaikan */ }
-    return { id: r.id, at: r.created_at, status: r.status, error: r.last_error, customer: p.name || '', services: (p.services || []).join(', ') };
+    const services = r.kind === 'form' ? (FORM_LABEL[p.template] || 'Link form') : (p.services || []).join(', ');
+    return { id: r.id, at: r.created_at, status: r.status, error: r.last_error, customer: p.name || '', services };
   });
   const connected = !!(S.api_key && key);
   const enabled = connected && S.enabled === '1';
@@ -469,6 +538,9 @@ export function state() {
     missing_scopes: missingOf(scopes).map((s) => SCOPE_LABEL[s] || s),
     tested_at: S.tested_at, last_error: S.last_error,
     send_visit: S.send_visit === '1',
+    send_forms: S.send_forms === '1',
+    can_send_forms: scopes.includes(FORM_SCOPE),
+    public_url: String(process.env.PUBLIC_URL || '').trim(),
     stats, recent,
     // Arah sebaliknya (WhatsApp membaca data customer Acesio) memakai kunci yang dibuat di dashboard (atau BOT_API_KEY di .env).
     amnan_can_read: botKeyInfo().active,

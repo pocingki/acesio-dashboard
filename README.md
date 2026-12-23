@@ -173,6 +173,19 @@ Kode error baru: `SCHEDULE_REQUIRED`, `SOAP_REQUIRED`, `SCHEDULE_NOT_TODAY`, `SC
 
 `POST /api/records` menerima header `Idempotency-Key` (8–100 karakter `A-Za-z0-9_-`). Permintaan ulang dengan key yang sama **tidak membuat data baru**: server mengembalikan respons semula dengan header `Idempotent-Replay: true`. Key yang sama dengan isi SOAP atau jadwal yang berbeda ditolak 409 `IDEMPOTENCY_CONFLICT`. Key disimpan 24 jam per user. Tanpa header, pengiriman ulang untuk jadwal yang sudah Selesai ditolak 409 `SCHEDULE_STATE`; klien yang bisa mengulang kiriman (aplikasi web, bot) sebaiknya tetap selalu mengirim key supaya jawabannya sama dengan yang pertama.
 
+## Form customer: Form Pernyataan dan Kritik & Saran
+
+Customer mengisi lewat link unik `/f/<token>` di HP (tanpa login). Data yang tampil hanya nama depan dan waktu jadwal.
+
+- **Form Pernyataan** (sebelum terapi): kondisi kesehatan, persetujuan, tanda tangan. Cukup sekali per customer; wajib diulang bila supervisor mengganti teks di **Pengaturan → Form Pernyataan** (setiap perubahan = versi baru; pernyataan lama tetap menyimpan teks versinya). Terapis mendapat peringatan saat **Mulai** bila customer belum mengisi.
+- **Kritik & Saran** (setelah terapi): bintang kepuasan layanan dan terapis, kritik, saran. Masuk ke menu **Kritik & Saran** (Baru → Ditindaklanjuti → Selesai, wajib catatan) dan memunculkan notifikasi staf.
+
+**Kirim otomatis lewat WhatsApp (WA-AMN).** Syarat: integrasi WhatsApp menyala, pilihan *Kirim form ke customer* aktif (menu Integrasi, bawaan aktif), kunci WA-AMN punya izin `messages:send`, dan `PUBLIC_URL` terisi. Link Form Pernyataan dikirim saat jadwal dibuat (bila customer belum punya pernyataan versi terbaru dan belum ada link pernyataan yang masih berlaku); link Kritik & Saran dikirim saat jadwal selesai (approve), malam hari ditunda ke 08.00 (`FORM_QUIET_HOURS`). WA-AMN mengirim pesan biasa bila customer chat dalam 24 jam terakhir, selain itu template Watzap `consentForm` / `feedbackForm` (atur di WA-AMN: Pengaturan → Template WhatsApp, placeholder `{link}`). Pengiriman memakai antrean integrasi yang sama (diulang otomatis bila WA-AMN mati).
+
+**Status** tampil di detail jadwal (bagian *Form customer*) dan menu **Status Form**: Antre kirim → Terkirim (pesan biasa/template) → Dibuka → Sudah diisi, atau Gagal kirim beserta alasannya (tombol **Kirim ulang ke WA**). Tombol **Link manual** membuat link untuk disalin bila kirim otomatis belum aktif.
+
+API: `POST /api/staff/schedules/:id/form-link` `{kind: consent|feedback, send?: true}`, `GET /api/staff/form-links?kind&stage&page`, `GET /api/staff/customers/:id/consent`, `GET/PATCH /api/staff/feedback`, `GET/PUT /api/sv/consent-text`, publik `GET/POST /api/public/forms/:token` (dibatasi per IP).
+
 ## Integrasi WA bot
 
 Buat kunci di menu **Integrasi → Kunci untuk server WhatsApp** (tampil sekali, yang tersimpan hanya hash; bisa dibuat ulang atau dicabut), atau isi `BOT_API_KEY` di `.env`. Kirim header `X-API-Key` di setiap request. Semua respons JSON.
@@ -200,7 +213,7 @@ curl -X POST -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
 Khusus supervisor: tombol **Integrasi** di pojok kanan atas membuka panel samping dengan 3 langkah.
 
 1. **Sambungkan**: tempel *kode sambungan* dari admin WhatsApp (alamat server WhatsApp terisi otomatis) lalu tekan Sambungkan.
-2. **Pilih yang dikirim**: *Catat kunjungan* (nama, No RM, kunjungan ke-berapa, layanan). Acesio tidak mengirim pesan ke pasien; ucapan terima kasih dan survei dikirim oleh WA-AMN.
+2. **Pilih yang dikirim**: *Catat kunjungan* (nama, No RM, kunjungan ke-berapa, layanan). Pesan ke pasien yang dikirim Acesio hanya link Form Pernyataan dan Kritik & Saran (pilihan *Kirim form ke customer*), lewat WA-AMN.
 3. **Nyalakan**: hanya kunjungan yang dicatat setelah dinyalakan yang dikirim.
 
 Catatan teknis:

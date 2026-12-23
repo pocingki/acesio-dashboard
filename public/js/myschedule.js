@@ -2,6 +2,7 @@
 // Mengklik baris yang boleh dijalankan berjalan = melanjutkan isi SOAP. Jadwal Baru tidak mulai dengan klik baris; user menekan tombol Mulai.
 // Fungsi murni di bagian atas diekspor untuk tes; modul ini tidak menyentuh document saat dimuat.
 import { api } from './api.js';
+import { consentGuard } from './customer-forms.js';
 import { h, icon, toast, openModal, todayInTz, fmtDay } from './ui.js';
 import { schedulePill, fmtLongDay, servicesSummary, SOAP_PARTS } from './schedule-ui.js';
 
@@ -271,6 +272,7 @@ export function scheduleView(main, user, ctx, { goTo } = {}) {
   // Mulai: jadwal Baru -> Sedang berjalan, tetap di halaman ini. Isi SOAP lewat klik baris berjalan.
   async function mulaiTugas(s, btn) {
     if (starting.has(s.id)) return;
+    if (!(await consentGuard(s)) || !ctx.isCurrent()) return;
     starting.add(s.id);
     btn.disabled = true;
     try {
@@ -293,6 +295,7 @@ export function scheduleView(main, user, ctx, { goTo } = {}) {
   async function startSchedule(s, btn) {
     if (starting.has(s.id)) return;
     if (typeof goTo !== 'function') { toast('Navigasi tidak tersedia. Muat ulang halaman.', 'err'); return; }
+    if (!(await consentGuard(s)) || !ctx.isCurrent()) return;
     starting.add(s.id);
     btn.disabled = true;
     btn.setAttribute('aria-busy', 'true');

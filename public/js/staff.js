@@ -13,19 +13,21 @@ import { integrationItem } from './integration.js';
 import { groupRecords, customerGroups } from './groups.js';
 import { scheduleView } from './schedules.js';
 import { notificationBell } from './notify.js';
+import { feedbackView, consentTextView, formStatusView } from './customer-forms.js';
 
 const isAbort = (e) => e?.name === 'AbortError';
 const ATT_PAGE_SIZE = 50;
 
 export function renderStaffApp(root, user, { onLogout }) {
   const sv = user.role === 'supervisor';
-  const tabs = [{ id: 'report', label: 'Laporan' }, { id: 'customers', label: 'Customer' }, { id: 'schedule', label: 'Jadwal' }];
+  const tabs = [{ id: 'report', label: 'Laporan' }, { id: 'customers', label: 'Customer' }, { id: 'schedule', label: 'Jadwal' }, { id: 'form-status', label: 'Status Form' }, { id: 'feedback', label: 'Kritik & Saran' }];
   if (sv) {
     tabs.push({
       label: 'Pengaturan',
       items: [
         { id: 'services', label: 'Pengaturan Layanan', desc: 'Nama, foto, dan komisi layanan' },
         { id: 'accounts', label: 'Akun User', desc: 'Pengguna dan hak akses' },
+        { id: 'consent-text', label: 'Form Pernyataan', desc: 'Teks pernyataan untuk customer' },
         integrationItem(),
         { id: 'audit', label: 'Log Audit', desc: 'Riwayat aktivitas pengguna' },
       ],
@@ -33,7 +35,7 @@ export function renderStaffApp(root, user, { onLogout }) {
   }
   let shell;
   const bell = notificationBell({
-    goTo: (tab, params) => (tab === 'customers' ? shell.select('customers') : shell.select('schedule', { day: params?.day, status: 'menunggu' })),
+    goTo: (tab, params) => (tab === 'customers' || tab === 'feedback' ? shell.select(tab) : shell.select('schedule', { day: params?.day, status: 'menunggu' })),
   });
   shell = createShell({
     user, onLogout, tabs, actions: [bell],
@@ -44,6 +46,9 @@ export function renderStaffApp(root, user, { onLogout }) {
       if (id === 'report') reportView(main, user, c);
       else if (id === 'customers') customersView(main, user, c);
       else if (id === 'schedule') scheduleView(main, user, c);
+      else if (id === 'feedback') feedbackView(main, c);
+      else if (id === 'form-status') formStatusView(main, c);
+      else if (id === 'consent-text' && sv) consentTextView(main, c);
       else if (id === 'services') settingsView(main, c);
       else if (id === 'audit' && sv) auditView(main, c);
       else if (id === 'accounts' && sv) accountsView(main, user, c);

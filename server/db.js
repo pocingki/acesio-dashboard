@@ -325,6 +325,79 @@ for (const [col, ddl] of [['flow', 'INTEGER NOT NULL DEFAULT 0'], ['due_at', "TE
   if (!db.prepare("SELECT 1 FROM pragma_table_info('schedules') WHERE name = ?").get(col)) db.exec(`ALTER TABLE schedules ADD COLUMN ${col} ${ddl}`);
 }
 
+// Form untuk customer: Form Pernyataan (persetujuan sebelum terapi) dan Kritik & Saran (setelah terapi).
+// Customer mengisi lewat link unik (/f/<token>) tanpa login; yang disimpan hanya hash token.
+// consent_texts: setiap perubahan teks pernyataan oleh supervisor = versi baru (versi lama tetap untuk bukti).
+// consents: isi pernyataan yang ditandatangani, termasuk salinan teks saat itu (tidak pernah diubah setelah masuk).
+// Selalu IF NOT EXISTS dan tidak mengubah nomor versi skema.
+db.exec(`
+CREATE TABLE IF NOT EXISTS customer_form_links (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  token_hash TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL CHECK (kind IN ('consent','feedback')),
+  schedule_id INTEGER NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+  customer_id INTEGER NOT NULL REFERENCES customers(id),
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  used_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_form_links_schedule ON customer_form_links(schedule_id, kind);
+
+CREATE TABLE IF NOT EXISTS consent_texts (
+  version INTEGER PRIMARY KEY AUTOINCREMENT,
+  body TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS consents (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  customer_id INTEGER NOT NULL REFERENCES customers(id),
+  schedule_id INTEGER REFERENCES schedules(id) ON DELETE SET NULL,
+  version INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  health TEXT NOT NULL DEFAULT '[]',
+  health_note TEXT NOT NULL DEFAULT '',
+  signer_name TEXT NOT NULL,
+  signer_relation TEXT NOT NULL DEFAULT 'sendiri' CHECK (signer_relation IN ('sendiri','wali')),
+  signature TEXT NOT NULL,
+  signed_at TEXT NOT NULL,
+  ip TEXT NOT NULL DEFAULT '',
+  user_agent TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_consents_customer ON consents(customer_id, version);
+
+CREATE TABLE IF NOT EXISTS feedback (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  customer_id INTEGER NOT NULL REFERENCES customers(id),
+  schedule_id INTEGER REFERENCES schedules(id) ON DELETE SET NULL,
+  user_id INTEGER REFERENCES users(id),
+  rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+  therapist_rating INTEGER CHECK (therapist_rating IS NULL OR therapist_rating BETWEEN 1 AND 5),
+  kritik TEXT NOT NULL DEFAULT '',
+  saran TEXT NOT NULL DEFAULT '',
+  contact_ok INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'baru' CHECK (status IN ('baru','ditindaklanjuti','selesai')),
+  follow_note TEXT NOT NULL DEFAULT '',
+  handled_by INTEGER REFERENCES users(id),
+  handled_at TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_feedback_status ON feedback(status, id);
+CREATE INDEX IF NOT EXISTS idx_feedback_schedule ON feedback(schedule_id);
+`);
+
+// Pengiriman otomatis link form lewat WhatsApp (WA-AMN): antrean memakai integration_outbox (kind = 'form'),
+// statusnya disalin ke link supaya terlihat di dashboard. Hanya menambah kolom bila belum ada.
+for (const [col, ddl] of [['kind', "TEXT NOT NULL DEFAULT 'visit'"], ['link_id', 'INTEGER']]) {
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('integration_outbox') WHERE name = ?").get(col)) db.exec(`ALTER TABLE integration_outbox ADD COLUMN ${col} ${ddl}`);
+}
+for (const [col, ddl] of [['send_status', "TEXT NOT NULL DEFAULT ''"], ['send_via', "TEXT NOT NULL DEFAULT ''"], ['send_error', "TEXT NOT NULL DEFAULT ''"],
+  ['sent_at', "TEXT NOT NULL DEFAULT ''"], ['opened_at', "TEXT NOT NULL DEFAULT ''"], ['outbox_id', 'INTEGER'], ['auto', 'INTEGER NOT NULL DEFAULT 0']]) {
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('customer_form_links') WHERE name = ?").get(col)) db.exec(`ALTER TABLE customer_form_links ADD COLUMN ${col} ${ddl}`);
+}
+
 // Layanan: database baru diisi 29 kotak awal (SERVICE_COUNT). Setelah itu supervisor bebas menambah, mengubah,
 // dan menghapus; jumlah tidak dikunci lagi, jadi isi awal HANYA dibuat saat tabel masih kosong (kalau tidak,
 // layanan yang sudah dihapus akan muncul lagi setiap server dimulai ulang).

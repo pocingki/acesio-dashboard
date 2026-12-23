@@ -1,6 +1,7 @@
 // Tab "Jadwal" untuk admin dan supervisor: isi, lihat, ubah, dan batalkan jadwal user.
 // Aman diimpor di Node: tidak menyentuh document/window saat dimuat.
 import { api } from './api.js';
+import { formsSection } from './customer-forms.js';
 import {
   h, icon, toast, openModal, confirmDialog, emptyState, field, todayInTz, nowHmInTz, fmtDay, fmtDate, fmtPhone, fmtNum, debounce,
 } from './ui.js';
@@ -328,6 +329,7 @@ function openDetail(s, ctx = NO_CTX) {
         d.soap_at ? row('SOAP disimpan', fmtDate(d.soap_at)) : null,
         d.approved_at ? row('Di-approve', `${fmtDate(d.approved_at)}${d.approved_by_name ? ` oleh ${d.approved_by_name}` : ''}`) : null,
         d.completed_at ? row('Selesai', fmtDate(d.completed_at)) : null),
+      formsSection(d, load),
       h('h3', { class: 'sch-sub' }, `Layanan (${fmtNum((d.services || []).length)})`),
       (d.services || []).length
         ? h('ul', { class: 'sch-svc-list' }, d.services.map((x) => h('li', null, x.name)))
