@@ -89,7 +89,7 @@ export function leadSummary(n) {
 export function acceptMessage(r) {
   const sch = r.schedule ? ` Jadwal ${r.schedule.day} ${r.schedule.start_time} untuk ${r.schedule.worker}.` : '';
   const c = r.confirm;
-  const conf = !c ? '' : c.queued ? ' Konfirmasi jadwal + link Kritik & Saran dikirim ke WhatsApp customer.'
+  const conf = !c ? '' : c.queued ? ' Konfirmasi jadwal + permintaan nilai dikirim ke WhatsApp customer.'
     : c.skipped && c.skipped !== 'sudah' ? ` Konfirmasi tidak dikirim otomatis: ${c.skipped}` : '';
   return r.linked
     ? `Nomor ini sudah terdaftar. Dihubungkan ke customer ${r.rm_no || 'yang ada'}.${sch}${conf}`
@@ -170,7 +170,7 @@ function acceptDialog(lead, onDone) {
   const content = h('div', { class: 'stack' },
     h('p', null, h('b', null, lead.name), h('br'), h('small', { class: 'muted' }, bookingText(b))),
     lead.wa ? h('div', { class: 'stack' }, ...waLines(lead.wa)) : null,
-    lead.wa?.dp_paid_at ? h('p', { class: 'hint' }, 'Setelah "Terima dan buat jadwal", customer otomatis menerima pesan bahwa jadwal sudah dibuat (tanpa nama terapis), pengingat agar tidak telat, dan link Kritik & Saran.') : null,
+    lead.wa?.dp_paid_at ? h('p', { class: 'hint' }, 'Setelah "Terima dan buat jadwal", customer otomatis menerima pesan bahwa jadwal sudah dibuat (tanpa nama terapis), pengingat agar tidak telat, dan diminta memberi nilai 1–5 serta kritik & saran lewat chat.') : null,
     field('Petugas', worker), field('Tanggal', day), field('Jam mulai', start),
     h('div', { class: 'field' }, h('label', null, 'Layanan'), grid),
     msg,

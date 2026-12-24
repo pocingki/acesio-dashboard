@@ -1,55 +1,20 @@
-// Rute Kritik & Saran (link dikirim bersama konfirmasi jadwal). Logika ada di server/customer-forms.js.
-//  public : /api/public/forms/:token  (customer, tanpa login; dibatasi per IP)
-//  staff  : buat/kirim ulang link dari jadwal, status pesan, kelola kritik & saran
-// Form Pernyataan sudah diganti S&K yang disetujui customer di WhatsApp (WA-AMN) sebelum membayar DP.
+// Rute konfirmasi jadwal + penilaian lewat chat. Logika ada di server/customer-forms.js.
+//  staff : kirim ulang konfirmasi dari jadwal, status pesan, kelola kritik & saran
+//  bot   : POST /api/bot/feedback (penilaian dari WA-AMN) ada di routes/bot.js
+// Form Pernyataan sudah diganti S&K di WhatsApp; link/halaman Kritik & Saran diganti penilaian lewat chat.
 import { HttpError } from '../util.js';
-import { clientIp, isSecure } from '../auth.js';
-import { createLimiter } from '../ratelimit.js';
+import { clientIp } from '../auth.js';
 import { add } from './index.js';
 import { parseId } from './history.js';
-import {
-  createFormLink, publicForm, submitForm, listFeedback, updateFeedback, FEEDBACK_STATUSES, listFormLinks, FORM_KINDS,
-} from '../customer-forms.js';
+import { resendConfirm, listFeedback, updateFeedback, FEEDBACK_STATUSES, listFormLinks, MESSAGE_STAGES } from '../customer-forms.js';
 
-const viewLimiter = createLimiter({ max: 60, windowMs: 60_000, maxKeys: 10_000 });
-const submitLimiter = createLimiter({ max: 10, windowMs: 10 * 60_000, maxKeys: 10_000 });
-
-function limit(limiter, req) {
-  const r = limiter.hit(clientIp(req));
-  if (!r.allowed) throw new HttpError(429, 'Terlalu banyak percobaan. Coba lagi sebentar lagi.', 'RATE_LIMITED', { 'Retry-After': String(r.retryAfterSec) });
-}
-
-// Alamat link untuk customer. PUBLIC_URL (mis. https://acesio.klinikanda.id) dipakai bila diisi;
-// tanpa itu memakai alamat yang sedang dibuka staf.
-export function publicBaseUrl(req) {
-  const env = String(process.env.PUBLIC_URL || '').trim().replace(/\/+$/, '');
-  if (/^https?:\/\/[^\s/]+/i.test(env)) return env;
-  const host = String(req.headers.host || 'localhost').replace(/[^A-Za-z0-9.:[\]-]/g, '');
-  return `${isSecure(req) ? 'https' : 'http'}://${host}`;
-}
-
-// ---------- customer ----------
-add('GET', '/api/public/forms/:token', 'public', ({ req, params }) => {
-  limit(viewLimiter, req);
-  return { form: publicForm(params.token) };
-});
-
-add('POST', '/api/public/forms/:token', 'public', ({ req, params, body }) => {
-  limit(submitLimiter, req);
-  return submitForm(params.token, body || {});
-}, { limit: 32 * 1024 });
-
-// ---------- staf ----------
-add('POST', '/api/staff/schedules/:id/form-link', 'staff', ({ req, user, params, body }) => (
-  { link: createFormLink({ scheduleId: parseId(params.id, 'ID jadwal'), kind: String(body?.kind || 'feedback'), actor: user, ip: clientIp(req), baseUrl: publicBaseUrl(req), send: body?.send === true }) }
+add('POST', '/api/staff/schedules/:id/confirm', 'staff', ({ req, user, params }) => (
+  resendConfirm({ scheduleId: parseId(params.id, 'ID jadwal'), actor: user, ip: clientIp(req) })
 ));
 
-const STAGES = ['antre', 'terkirim', 'gagal', 'dilewati', 'dibuka', 'diisi', 'kedaluwarsa'];
 add('GET', '/api/staff/form-links', 'staff', ({ query }) => {
-  const kind = String(query.kind || '').trim();
   const stage = String(query.stage || '').trim();
-  if (kind && !FORM_KINDS.includes(kind)) throw new HttpError(400, 'Jenis form harus feedback');
-  if (stage && !STAGES.includes(stage)) throw new HttpError(400, 'Status tidak dikenal');
+  if (stage && !MESSAGE_STAGES.includes(stage)) throw new HttpError(400, 'Status tidak dikenal');
   const page = query.page ? Number(query.page) : 1;
   if (!Number.isInteger(page) || page < 1) throw new HttpError(400, 'page harus berupa angka bulat positif');
   return listFormLinks({ stage: stage || undefined, page });

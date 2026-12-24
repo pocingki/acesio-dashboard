@@ -1,5 +1,6 @@
-// Konfirmasi jadwal + Kritik & Saran di sisi dashboard: status pesan di detail jadwal, kirim ulang / link manual,
-// menu Kritik & Saran (staf), dan menu Status Pesan. Form Pernyataan sudah diganti S&K di WhatsApp (WA-AMN).
+// Konfirmasi jadwal + penilaian lewat chat di sisi dashboard: status pesan di detail jadwal, kirim ulang,
+// menu Kritik & Saran (staf), dan menu Status Pesan. Penilaian diisi customer langsung di WhatsApp (WA-AMN):
+// satu nilai 1-5 (pelayanan admin/booking) lalu kritik/saran. Tidak ada link/halaman form.
 import { api } from './api.js';
 import { h, toast, fmtDate, fmtNum, openModal, emptyState, field } from './ui.js';
 import { createGate, NO_CTX, pagerNodes, rangeLabel, tableWrap } from './customers.js';
@@ -7,28 +8,25 @@ import { createGate, NO_CTX, pagerNodes, rangeLabel, tableWrap } from './custome
 const isAbort = (e) => e?.name === 'AbortError';
 export const FEEDBACK_STATUS = { baru: ['Baru', 'late'], ditindaklanjuti: ['Ditindaklanjuti', 'wait'], selesai: ['Selesai', 'ok'] };
 const stars = (n) => (n ? `${'★'.repeat(n)}${'☆'.repeat(5 - n)}` : '–');
-const isLocalUrl = (u) => /^https?:\/\/(localhost|127\.|10\.|192\.168\.|\[?::1)/i.test(u);
 
 // ---------- detail jadwal ----------
-// Tahap link form (dari server: stage) -> [label, nada pill].
+// Tahap pesan (dari server: stage) -> [label, nada pill].
 export const STAGE_LABEL = {
-  antre: ['Antre kirim WA', 'wait'], terkirim: ['Terkirim ke WA', 'ok'], gagal: ['Tidak terkirim', 'late'], dilewati: ['Tidak dikirim', 'late'],
-  dibuka: ['Dibuka customer', 'ok'], diisi: ['Sudah diisi', 'ok'], kedaluwarsa: ['Link kedaluwarsa', 'late'], manual: ['Link dibuat (kirim manual)', ''],
+  antre: ['Antre kirim WA', 'wait'], terkirim: ['Terkirim, menunggu nilai', 'ok'], gagal: ['Tidak terkirim', 'late'],
+  dilewati: ['Tidak dikirim', 'late'], dinilai: ['Sudah dinilai', 'ok'],
 };
-const VIA_LABEL = { text: 'pesan biasa', template: 'template WhatsApp' };
 
-// Riwayat singkat satu link: dibuat -> terkirim -> dibuka -> diisi, plus alasan gagal.
-function linkTimeline(l) {
+// Riwayat singkat satu pesan: diantre -> terkirim -> dinilai, plus alasan gagal.
+function msgTimeline(l) {
   if (!l) return null;
   const steps = [
-    `Link dibuat ${fmtDate(l.created_at)}${l.auto ? ' (otomatis)' : ''}`,
-    l.sent_at ? `terkirim ${fmtDate(l.sent_at)}${l.send_via ? ` lewat ${VIA_LABEL[l.send_via] || l.send_via}` : ''}` : null,
-    l.opened_at ? `dibuka ${fmtDate(l.opened_at)}` : null,
-    l.used_at ? `diisi ${fmtDate(l.used_at)}` : null,
+    `Diantre ${fmtDate(l.created_at)}${l.auto ? ' (otomatis)' : ''}`,
+    l.sent_at ? `terkirim ${fmtDate(l.sent_at)}` : null,
+    l.used_at ? `dinilai ${fmtDate(l.used_at)}` : null,
   ].filter(Boolean);
   return h('div', null,
     h('p', { class: 'hint' }, steps.join(' · ')),
-    l.send_error && (l.stage === 'gagal' || l.stage === 'dilewati' || l.stage === 'antre') ? h('p', { class: 'intg-err' }, l.send_error) : null);
+    l.send_error && ['gagal', 'dilewati', 'antre'].includes(l.stage) ? h('p', { class: 'intg-err' }, l.send_error) : null);
 }
 
 const stagePill = (l, fallback) => {
@@ -37,68 +35,35 @@ const stagePill = (l, fallback) => {
   return h('span', { class: `pill${tone ? ` pill--${tone}` : ''}` }, label);
 };
 
-// Bagian "Konfirmasi & Kritik Saran" di detail jadwal (admin & supervisor).
+// Bagian "Konfirmasi jadwal & penilaian" di detail jadwal (admin & supervisor).
 export function formsSection(d, onChanged) {
   const f = d.feedback || {};
   const forms = d.forms || {};
   const auto = forms.auto || { ready: false, reason: '' };
-  const canLink = d.status !== 'batal' && !f.done;
+  const canSend = d.status !== 'batal' && !f.done && auto.ready;
   const fb = forms.feedback;
   const closed = fb?.stage === 'gagal' && /24 jam/.test(fb.send_error || '');
-  return h('section', { class: 'cf-panel', 'aria-label': 'Konfirmasi jadwal dan kritik saran' },
-    h('h3', { class: 'sch-sub' }, 'Konfirmasi jadwal & Kritik Saran'),
+  return h('section', { class: 'cf-panel', 'aria-label': 'Konfirmasi jadwal dan penilaian' },
+    h('h3', { class: 'sch-sub' }, 'Konfirmasi jadwal & penilaian'),
     forms.candidate
-      ? h('p', { class: 'hint' }, 'Calon Customer dari WhatsApp: pesan konfirmasi jadwal + link Kritik & Saran dikirim otomatis saat jadwal dibuat (gratis, hanya dalam 24 jam sejak pesan terakhir customer).')
-      : h('p', { class: 'hint' }, 'Bukan dari pengajuan WhatsApp, jadi tidak dikirim otomatis. Kirim manual bila perlu.'),
-    auto.ready ? null : h('p', { class: 'intg-err' }, `Kirim lewat WhatsApp belum aktif: ${auto.reason} Sementara ini link bisa disalin dan dikirim manual.`),
-    closed ? h('div', { class: 'sch-approve' }, h('p', null, 'Pesan tidak dikirim karena sudah lewat 24 jam sejak customer terakhir chat. Hubungi customer manual (telepon atau WhatsApp admin) dan sampaikan jadwalnya; gunakan "Link manual" untuk menyertakan link Kritik & Saran.')) : null,
+      ? h('p', { class: 'hint' }, 'Calon Customer dari WhatsApp: konfirmasi jadwal dikirim otomatis saat jadwal dibuat, sekaligus meminta customer memberi nilai 1–5 dan kritik & saran lewat chat (gratis, hanya dalam 24 jam sejak pesan terakhir customer).')
+      : h('p', { class: 'hint' }, 'Bukan dari pengajuan WhatsApp, jadi tidak dikirim otomatis.'),
+    auto.ready ? null : h('p', { class: 'intg-err' }, `Kirim lewat WhatsApp belum aktif: ${auto.reason}`),
+    closed ? h('div', { class: 'sch-approve' }, h('p', null, 'Pesan tidak dikirim karena sudah lewat 24 jam sejak customer terakhir chat. Hubungi customer manual (telepon atau WhatsApp admin) dan sampaikan jadwalnya.')) : null,
     h('div', { class: 'cf-panel__item' },
       h('div', { class: 'cf-panel__row' },
         h('div', null,
           h('b', null, 'Status '),
-          f.done ? h('span', { class: 'pill pill--ok' }, `Kritik & saran diisi ${fmtDate(f.at)}`) : stagePill(fb, 'Belum dikirim')),
+          f.done ? h('span', { class: 'pill pill--ok' }, `Dinilai ${fmtDate(f.at)}`) : stagePill(fb, 'Belum dikirim')),
         h('div', { class: 'toolbar' },
-          canLink && auto.ready ? h('button', { class: 'btn btn--primary btn--sm', type: 'button', onclick: (e) => sendNow(d, e.currentTarget, onChanged) }, fb ? 'Kirim ulang ke WA' : 'Kirim ke WA') : null,
-          canLink ? h('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: () => openLink(d, onChanged) }, 'Link manual') : null)),
-      linkTimeline(fb)));
-}
-
-// Link manual: disalin atau dibuka di WhatsApp admin sendiri (cadangan bila kirim otomatis belum aktif).
-async function openLink(d, onChanged) {
-  const content = h('div', null, h('p', { class: 'muted' }, 'Membuat link…'));
-  openModal({ title: 'Konfirmasi jadwal + link Kritik & Saran', content, onClose: () => onChanged?.() });
-  let link;
-  try {
-    ({ link } = await api(`/api/staff/schedules/${d.id}/form-link`, { method: 'POST', body: { kind: 'feedback' } }));
-  } catch (e) {
-    content.replaceChildren(emptyState('Link belum bisa dibuat', e.message));
-    return;
-  }
-  const url = h('input', { class: 'input', id: 'cf-link-url', readonly: true, value: link.url });
-  const msg = h('textarea', { class: 'input', id: 'cf-link-msg', rows: '6' }, link.message);
-  const copy = async (text, what) => {
-    try { await navigator.clipboard.writeText(text); toast(`${what} disalin`); } catch { toast('Tidak bisa menyalin otomatis. Salin manual.', 'err'); }
-  };
-  const waHref = () => `https://wa.me/${link.phone}?text=${encodeURIComponent(msg.value)}`;
-  const wa = link.phone ? h('a', { class: 'btn btn--primary', href: waHref(), target: '_blank', rel: 'noopener noreferrer' }, 'Buka di WhatsApp saya') : null;
-  msg.addEventListener('input', () => { if (wa) wa.href = waHref(); });
-  content.replaceChildren(
-    isLocalUrl(link.url)
-      ? h('div', { class: 'sch-approve' }, h('p', null, 'Perhatian: Acesio masih berjalan di komputer lokal, jadi link ini belum bisa dibuka customer dari HP-nya. Setelah Acesio dipasang di VPS (isi PUBLIC_URL di .env), link memakai alamat internet.'))
-      : null,
-    field(`Link (berlaku sampai ${fmtDate(link.expires_at)}, hanya bisa diisi sekali)`, url),
-    field('Pesan untuk customer', msg),
-    h('div', { class: 'modal__actions' },
-      h('button', { class: 'btn btn--ghost', type: 'button', onclick: () => copy(link.url, 'Link') }, 'Salin link'),
-      h('button', { class: 'btn btn--ghost', type: 'button', onclick: () => copy(msg.value, 'Pesan') }, 'Salin pesan'),
-      wa),
-    h('p', { class: 'hint' }, 'Link manual tidak tercatat sebagai terkirim; statusnya berubah saat customer membuka dan mengisinya.'));
+          canSend ? h('button', { class: 'btn btn--primary btn--sm', type: 'button', onclick: (e) => sendNow(d, e.currentTarget, onChanged) }, fb ? 'Kirim ulang ke WA' : 'Kirim ke WA') : null)),
+      msgTimeline(fb)));
 }
 
 async function sendNow(d, btn, onChanged) {
   btn.disabled = true;
   try {
-    await api(`/api/staff/schedules/${d.id}/form-link`, { method: 'POST', body: { kind: 'feedback', send: true } });
+    await api(`/api/staff/schedules/${d.id}/confirm`, { method: 'POST', body: {} });
     toast('Konfirmasi jadwal masuk antrean kirim WhatsApp');
     onChanged?.();
   } catch (e) {
@@ -132,24 +97,23 @@ export function feedbackView(main, ctx = NO_CTX) {
       if (page > pages) { page = pages; return load(); }
       info.textContent = rangeLabel({ offset: (page - 1) * r.pageSize, shown: r.items.length, total: r.total, noun: 'masukan' });
       chips.replaceChildren(
-        h('span', { class: 'pill' }, `Rata-rata kepuasan: ${r.average != null ? `${String(r.average).replace('.', ',')} / 5` : '–'} (${fmtNum(r.count_all)} masukan)`),
+        h('span', { class: 'pill' }, `Rata-rata nilai: ${r.average != null ? `${String(r.average).replace('.', ',')} / 5` : '–'} (${fmtNum(r.count_all)} masukan)`),
         ...Object.entries(FEEDBACK_STATUS).map(([k, [l, tone]]) => h('span', { class: `pill pill--${tone}` }, `${l}: ${fmtNum(r.counts[k])}`)));
       box.replaceChildren(r.items.length
         ? tableWrap(h('table', null,
-          h('thead', null, h('tr', null, ['Masuk', 'Customer', 'Kepuasan', 'Pelayanan admin', 'Kritik / saran', 'Status', ''].map((t) => h('th', null, t || h('span', { class: 'sr-only' }, 'Aksi'))))),
+          h('thead', null, h('tr', null, ['Masuk', 'Customer', 'Nilai', 'Kritik & saran', 'Status', ''].map((t) => h('th', null, t || h('span', { class: 'sr-only' }, 'Aksi'))))),
           h('tbody', null, r.items.map((it) => {
             const [label, tone] = FEEDBACK_STATUS[it.status];
             const text = [it.kritik, it.saran].filter(Boolean).join(' · ');
             return h('tr', null,
               h('td', { class: 'nowrap', 'data-label': 'Masuk' }, fmtDate(it.created_at)),
               h('td', { 'data-label': 'Customer' }, h('b', null, it.customer.name), h('div', { class: 'muted' }, it.customer.rm_no || '')),
-              h('td', { class: `nowrap${it.rating <= 2 ? ' cf-low' : ''}`, 'data-label': 'Kepuasan', title: `${it.rating} dari 5` }, stars(it.rating)),
-              h('td', { class: `nowrap${it.admin_rating && it.admin_rating <= 2 ? ' cf-low' : ''}`, 'data-label': 'Pelayanan admin' }, stars(it.admin_rating)),
-              h('td', { class: 'audit-sum', title: text, 'data-label': 'Kritik / saran' }, text || h('span', { class: 'muted' }, 'Tanpa komentar')),
+              h('td', { class: `nowrap${it.rating <= 2 ? ' cf-low' : ''}`, 'data-label': 'Nilai', title: `${it.rating} dari 5` }, stars(it.rating)),
+              h('td', { class: 'audit-sum', title: text, 'data-label': 'Kritik & saran' }, text || h('span', { class: 'muted' }, 'Tanpa komentar')),
               h('td', { 'data-label': 'Status' }, h('span', { class: `pill pill--${tone}` }, label)),
               h('td', { 'data-label': 'Aksi' }, h('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: () => openFeedback(it, load) }, 'Buka')));
           }))), 'Tabel kritik & saran')
-        : h('div', { class: 'table-wrap' }, emptyState('Belum ada kritik & saran', 'Link Kritik & Saran dikirim bersama pesan konfirmasi jadwal untuk Calon Customer dari WhatsApp.')));
+        : h('div', { class: 'table-wrap' }, emptyState('Belum ada penilaian', 'Customer memberi nilai lewat chat setelah menerima pesan konfirmasi jadwal (Calon Customer dari WhatsApp).')));
       pager.replaceChildren(...pagerNodes({ page, pages, onPage: (n) => { page = n; load(); } }));
     } catch (e) {
       if (!req.ok() || isAbort(e)) return;
@@ -182,12 +146,11 @@ function openFeedback(it, onSaved) {
       h('dl', { class: 'kv' },
         h('dt', null, 'Masuk'), h('dd', null, fmtDate(it.created_at)),
         h('dt', null, 'Jadwal'), h('dd', null, it.schedule ? `${it.schedule.day} ${it.schedule.start_time}` : '–'),
-        h('dt', null, 'Kepuasan'), h('dd', null, `${stars(it.rating)} (${it.rating}/5)`),
-        h('dt', null, 'Pelayanan admin'), h('dd', null, it.admin_rating ? `${stars(it.admin_rating)} (${it.admin_rating}/5)` : '–'),
+        h('dt', null, 'Nilai pelayanan'), h('dd', null, `${stars(it.rating)} (${it.rating}/5)`),
+        it.admin_rating ? h('dt', null, 'Pelayanan admin (data lama)') : null, it.admin_rating ? h('dd', null, `${stars(it.admin_rating)} (${it.admin_rating}/5)`) : null,
         it.therapist_rating ? h('dt', null, 'Nilai terapis (data lama)') : null, it.therapist_rating ? h('dd', null, `${stars(it.therapist_rating)} (${it.therapist_rating}/5)`) : null,
         h('dt', null, 'Boleh dihubungi'), h('dd', null, it.contact_ok ? 'Ya' : 'Tidak')),
-      h('h3', { class: 'sch-sub' }, 'Kritik'), h('p', { class: 'cf-text' }, it.kritik || '–'),
-      h('h3', { class: 'sch-sub' }, 'Saran'), h('p', { class: 'cf-text' }, it.saran || '–'),
+      h('h3', { class: 'sch-sub' }, 'Kritik & saran'), h('p', { class: 'cf-text' }, [it.kritik, it.saran].filter(Boolean).join('\n\n') || 'Tanpa komentar'),
       h('h3', { class: 'sch-sub' }, 'Tindak lanjut'),
       it.handled_at ? h('p', { class: 'hint' }, `Terakhir diubah ${fmtDate(it.handled_at)} oleh ${it.handled_by_name || '–'}`) : null,
       field('Status', status),
@@ -213,7 +176,7 @@ export function formStatusView(main, ctx = NO_CTX) {
   const gate = createGate(ctx);
   const stage = h('select', { class: 'input select', id: 'fs-stage' },
     h('option', { value: '' }, 'Semua status'),
-    ['antre', 'terkirim', 'gagal', 'dilewati', 'dibuka', 'diisi', 'kedaluwarsa'].map((k) => h('option', { value: k }, STAGE_LABEL[k][0])));
+    ['antre', 'terkirim', 'gagal', 'dilewati', 'dinilai'].map((k) => h('option', { value: k }, STAGE_LABEL[k][0])));
   const info = h('p', { class: 'muted', role: 'status' }, 'Memuat…');
   const note = h('div');
   const box = h('div');
@@ -237,9 +200,8 @@ export function formStatusView(main, ctx = NO_CTX) {
           h('tbody', null, r.items.map((it) => {
             const [label, tone] = STAGE_LABEL[it.stage] || [it.stage, ''];
             const ket = [
-              it.sent_at ? `Terkirim ${fmtDate(it.sent_at)}${it.send_via ? ` (${VIA_LABEL[it.send_via] || it.send_via})` : ''}` : null,
-              it.opened_at ? `Dibuka ${fmtDate(it.opened_at)}` : null,
-              it.used_at ? `Diisi ${fmtDate(it.used_at)}` : null,
+              it.sent_at ? `Terkirim ${fmtDate(it.sent_at)}` : null,
+              it.used_at ? `Dinilai ${fmtDate(it.used_at)}` : null,
             ].filter(Boolean).join(' · ');
             return h('tr', null,
               h('td', { class: 'nowrap', 'data-label': 'Dibuat' }, fmtDate(it.created_at), it.auto ? h('div', { class: 'muted' }, 'otomatis') : null),
@@ -250,7 +212,7 @@ export function formStatusView(main, ctx = NO_CTX) {
                 ket || h('span', { class: 'muted' }, '–'),
                 it.send_error && ['gagal', 'dilewati', 'antre'].includes(it.stage) ? h('div', { class: 'intg-err' }, it.send_error) : null));
           }))), 'Tabel status pesan')
-        : h('div', { class: 'table-wrap' }, emptyState('Belum ada pesan', 'Pesan konfirmasi jadwal + link Kritik & Saran muncul di sini setelah jadwal Calon Customer dibuat.')));
+        : h('div', { class: 'table-wrap' }, emptyState('Belum ada pesan', 'Pesan konfirmasi jadwal muncul di sini setelah jadwal Calon Customer dibuat.')));
       pager.replaceChildren(...pagerNodes({ page, pages, onPage: (n) => { page = n; load(); } }));
     } catch (e) {
       if (!req.ok() || isAbort(e)) return;

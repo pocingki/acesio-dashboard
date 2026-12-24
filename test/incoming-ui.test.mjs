@@ -21,7 +21,7 @@ test('teks ringkasan dan hasil terima', () => {
   assert.match(leadSummary(3), /3 calon customer menunggu dijadwalkan/);
   assert.match(acceptMessage({ linked: false, rm_no: 'RM-9' }), /baru dibuat.*RM-9/);
   assert.match(acceptMessage({ linked: true, rm_no: 'RM-1' }), /sudah terdaftar/);
-  assert.match(acceptMessage({ linked: false, rm_no: 'RM-9', confirm: { queued: true } }), /Konfirmasi jadwal \+ link Kritik & Saran dikirim/);
+  assert.match(acceptMessage({ linked: false, rm_no: 'RM-9', confirm: { queued: true } }), /Konfirmasi jadwal \+ permintaan nilai dikirim/);
   assert.match(acceptMessage({ linked: false, rm_no: 'RM-9', confirm: { skipped: 'PUBLIC_URL kosong' } }), /tidak dikirim otomatis: PUBLIC_URL/);
   assert.doesNotMatch(acceptMessage({ linked: false, rm_no: 'RM-9', confirm: { skipped: 'sudah' } }), /Konfirmasi/);
 });

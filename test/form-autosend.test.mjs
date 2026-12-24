@@ -1,5 +1,5 @@
-// Konfirmasi jadwal + link Kritik & Saran lewat WA-AMN untuk Calon Customer (dari WhatsApp, sudah bayar DP + setuju S&K):
-// dikirim sekali saat jadwalnya dibuat, sebagai pesan biasa (kind scheduleConfirm). Lewat 24 jam -> WA-AMN menolak
+// Konfirmasi jadwal + penilaian lewat chat (WA-AMN) untuk Calon Customer (dari WhatsApp, sudah bayar DP + setuju S&K):
+// dikirim sekali saat jadwalnya dibuat, sebagai pesan biasa (kind scheduleConfirm, vars.ref = id jadwal). Lewat 24 jam -> WA-AMN menolak
 // WINDOW_CLOSED, status gagal + peringatan "hubungi manual", tidak dicoba ulang. Jadwal biasa tidak dikirimi apa pun.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -60,7 +60,7 @@ const candidate = async (phone, lastAgoMs = 60_000) => {
 const schedule = (leadId, startTime = '09:00') => call(`/api/staff/incoming-leads/${leadId}/accept`, { user_id: therapistId, day: TOMORROW, start_time: startTime, service_ids: [1] });
 
 before(async () => {
-  srv = await startServer({ env: { PUBLIC_URL: 'https://acesio.contoh.id' } });
+  srv = await startServer();
   sv = await srv.login();
   therapistId = (await call('/api/sv/accounts', { username: 'terapis1', name: 'Terapis Satu', password: 'Password-Terapis-1', role: 'user' })).json.id;
   botKey = (await call('/api/sv/integration/bot-key', {})).json.new_bot_key;
@@ -87,12 +87,12 @@ test('belum tersambung: jadwal dibuat, konfirmasi tidak dikirim dan alasannya te
   const d = await detail(r.json.schedule.id);
   assert.equal(d.forms.feedback, null);
   assert.equal(d.forms.candidate, true);
-  const s = await call(`/api/staff/schedules/${r.json.schedule.id}/form-link`, { kind: 'feedback', send: true });
+  const s = await call(`/api/staff/schedules/${r.json.schedule.id}/confirm`, {});
   assert.equal(s.status, 409);
   assert.equal(s.json.code, 'SEND_NOT_READY');
 });
 
-test('tersambung: jadwal Calon Customer -> konfirmasi + link terkirim sekali; jadwal biasa tidak dikirimi', async () => {
+test('tersambung: jadwal Calon Customer -> konfirmasi + permintaan nilai terkirim sekali; jadwal biasa tidak dikirimi', async () => {
   assert.equal((await call('/api/sv/integration/connect', { code })).status, 200);
   assert.equal((await call('/api/sv/integration', { enabled: true }, sv, 'PUT')).status, 200);
   const st = (await call('/api/sv/integration')).json;
@@ -111,7 +111,8 @@ test('tersambung: jadwal Calon Customer -> konfirmasi + link terkirim sekali; ja
   assert.equal(msg.body.vars.tanggal, TOMORROW);
   assert.equal(msg.body.vars.jam, '10:00');
   assert.ok(msg.body.vars.layanan.length > 0);
-  assert.match(msg.body.vars.link, /^https:\/\/acesio\.contoh\.id\/f\//);
+  assert.equal(msg.body.vars.ref, String(sid));
+  assert.equal(msg.body.vars.link, undefined, 'tanpa link');
   assert.ok(!JSON.stringify(msg.body).includes('Terapis Satu'), 'tanpa nama terapis');
   const sent = await waitFor(async () => { const d = await detail(sid); return d.forms.feedback?.send_status === 'terkirim' && d; });
   assert.equal(sent.forms.feedback.auto, true);
@@ -123,14 +124,13 @@ test('tersambung: jadwal Calon Customer -> konfirmasi + link terkirim sekali; ja
   await new Promise((res) => setTimeout(res, 800));
   assert.equal(fake.messages.length, before2);
 
-  // Kritik & Saran langsung bisa diisi (sebelum terapi).
-  const token = msg.body.vars.link.split('/f/')[1];
-  assert.equal((await srv.call(`/api/public/forms/${token}`)).status, 200);
-  assert.equal((await detail(sid)).forms.feedback.stage, 'dibuka');
-  assert.equal((await srv.call(`/api/public/forms/${token}`, { method: 'POST', body: { rating: 5, admin_rating: 5, saran: 'Mantap' } })).status, 200);
-  assert.equal((await detail(sid)).forms.feedback.stage, 'diisi');
+  // Customer menilai lewat chat -> WA-AMN mengirim ke Acesio -> status "dinilai".
+  const fb = await srv.call('/api/bot/feedback', { method: 'POST', body: { schedule_id: sid, phone: '081234567002', rating: 5, text: 'Mantap' }, headers: { 'x-api-key': botKey } });
+  assert.equal(fb.status, 200, fb.text);
+  assert.equal((await detail(sid)).forms.feedback.stage, 'dinilai');
+  assert.equal((await detail(sid)).feedback.done, true);
 
-  const list = (await call('/api/staff/form-links?stage=diisi')).json;
+  const list = (await call('/api/staff/form-links?stage=dinilai')).json;
   assert.ok(list.items.some((x) => x.schedule.id === sid));
   assert.equal((await call('/api/staff/form-links?stage=salah')).status, 400);
 });

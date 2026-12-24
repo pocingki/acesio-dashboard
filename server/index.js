@@ -310,12 +310,6 @@ const server = http.createServer(async (req, res) => {
       if (!canReadUpload(user, rel)) throw new HttpError(403, 'Anda tidak boleh membuka berkas ini');
       return serveFile(req, res, uploadDir, rel, 'private, no-store');
     }
-    // Halaman form customer (Form Pernyataan / Kritik & Saran): satu berkas untuk semua token.
-    if (/^\/f\/[A-Za-z0-9_-]{32,64}$/.test(url.pathname)) {
-      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
-      res.setHeader('Referrer-Policy', 'no-referrer');
-      return serveFile(req, res, publicDir, 'form.html', 'no-cache');
-    }
     const rel = url.pathname === '/' ? 'index.html' : safeDecode(url.pathname.slice(1));
     return serveFile(req, res, publicDir, rel, 'no-cache');
   } catch (err) {

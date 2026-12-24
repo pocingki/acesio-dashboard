@@ -9,6 +9,7 @@ import { requestFingerprint, withIdempotency } from '../idempotency.js';
 import { recordLinkedSchedule } from '../schedules.js';
 import { HttpError, normalizePhone, likePattern } from '../util.js';
 import { receiveIncoming } from '../incoming.js';
+import { receiveChatFeedback } from '../customer-forms.js';
 import { slotsFor } from '../booking.js';
 import { botKeyHash } from '../integration.js';
 import { ints } from './helpers.js';
@@ -218,3 +219,6 @@ add('POST', '/api/bot/records', 'bot', bot(({ req, res, body }) => {
 }));
 
 add('POST', '/api/bot/incoming-leads', 'bot', bot(({ body }) => receiveIncoming(body)));
+
+// Penilaian lewat chat (WA-AMN): nilai 1-5 + kritik/saran untuk satu jadwal Calon Customer. Sekali per jadwal.
+add('POST', '/api/bot/feedback', 'bot', bot(({ body }) => receiveChatFeedback(body)));
