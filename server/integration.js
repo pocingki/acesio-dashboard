@@ -12,6 +12,7 @@ import net from 'node:net';
 import { db, tx } from './db.js';
 import { HttpError } from './util.js';
 import { seal, open } from './secretbox.js';
+import { notifyStaff, NOTIFICATION_TYPES as NT } from './notifications.js';
 
 // Pesan ke pasien dari Acesio hanya link Form Pernyataan dan Kritik & Saran, dan tetap dikirim lewat WA-AMN (/api/v1/messages).
 const REQUIRED_SCOPES = ['leads:write', 'events:write'];
@@ -295,9 +296,10 @@ export function enqueueVisit({ customer, serviceIds, day }) {
   }
 }
 
-// ---------------------------------------------------------------- link form ke customer (Form Pernyataan, Kritik & Saran)
-// Dikirim lewat POST /api/v1/messages di WA-AMN (scope messages:send). WA-AMN memilih pesan biasa (customer chat
-// dalam 24 jam) atau template Watzap consentForm/feedbackForm (di luar 24 jam).
+// ---------------------------------------------------------------- konfirmasi jadwal + link Kritik & Saran ke customer
+// Dikirim lewat POST /api/v1/messages di WA-AMN (scope messages:send) dengan kind 'scheduleConfirm': teksnya diatur
+// di Pengaturan WA-AMN. Hanya pesan biasa dalam 24 jam sejak pesan terakhir customer (gratis); di luar itu WA-AMN
+// menolak 409 WINDOW_CLOSED -> gagal tetap (tidak dicoba ulang) dan staf diberi tahu untuk menghubungi manual.
 export const FORM_SCOPE = 'messages:send';
 
 /** Bisa mengirim otomatis? -> { ready, reason } (reason dalam bahasa awam untuk dashboard). */
@@ -312,13 +314,13 @@ export function formSendReady() {
 
 // Dipanggil DI DALAM transaksi pembuatan link. Tidak pernah melempar; mengembalikan id antrean atau null.
 // notBefore (ms): jangan kirim sebelum waktu ini (mis. jam tenang malam hari).
-export function enqueueFormMessage({ linkId, customerId, name, phone, day, text, template, vars, notBefore = 0 }) {
+export function enqueueFormMessage({ linkId, customerId, name, phone, day, kind = 'scheduleConfirm', vars, notBefore = 0 }) {
   try {
     const skipped = !phoneOk(phone);
     const info = db.prepare(`INSERT INTO integration_outbox (uid, created_at, customer_id, day, phone, payload, thanks, status, next_at, last_error, kind, link_id)
       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'form', ?)`).run(
       crypto.randomUUID(), new Date().toISOString(), customerId, day || '', String(phone || ''),
-      JSON.stringify({ name, text, template, vars }), skipped ? 'skipped' : 'pending', Number(notBefore) || 0,
+      JSON.stringify({ name, kind, vars }), skipped ? 'skipped' : 'pending', Number(notBefore) || 0,
       skipped ? 'Customer belum punya nomor WA yang valid' : '', linkId,
     );
     const id = Number(info.lastInsertRowid);
@@ -351,8 +353,7 @@ async function runStep(name, row, p, cfg, S) {
   const slug = S.app_slug || 'acesio';
   const idem = (suffix = '') => `${row.uid}-${name}${suffix}`;
   if (name === 'message') {
-    const body = { phone: row.phone, name: p.name, text: p.text };
-    if (p.template) { body.template = p.template; body.vars = p.vars || {}; }
+    const body = p.kind ? { phone: row.phone, name: p.name, kind: p.kind, vars: p.vars || {} } : { phone: row.phone, name: p.name, text: p.text };
     return call(cfg, 'POST', '/api/v1/messages', body, idem());
   }
   if (name === 'contact') {
@@ -399,8 +400,13 @@ async function deliver(row, cfg, S) {
     }
     if (d.auth) write({ last_error: d.msg });
     const attempts = row.attempts + 1;
+    const windowClosed = row.kind === 'form' && res.json?.code === 'WINDOW_CLOSED';
+    if (windowClosed) d.msg = 'Lewat 24 jam sejak pesan terakhir customer, jadi tidak dikirim (agar tidak berbayar). Hubungi customer manual.';
     if (d.perm || attempts > RETRY_DELAYS_SEC.length) {
       db.prepare("UPDATE integration_outbox SET status = 'failed', attempts = ?, last_error = ? WHERE id = ?").run(attempts, d.msg, row.id);
+      if (windowClosed) {
+        notifyStaff({ type: NT.pengajuan_baru, title: 'Konfirmasi jadwal tidak terkirim: hubungi customer manual', body: `${p.name || 'Customer'} · ${row.day || ''} · lewat 24 jam` });
+      }
     } else {
       const next = Date.now() + RETRY_DELAYS_SEC[attempts - 1] * 1000;
       db.prepare('UPDATE integration_outbox SET attempts = ?, next_at = ?, last_error = ? WHERE id = ?').run(attempts, next, d.msg, row.id);
@@ -410,7 +416,7 @@ async function deliver(row, cfg, S) {
   }
   const now = new Date().toISOString();
   // Link form: isi pesan (berisi link) tidak perlu disimpan lagi setelah terkirim.
-  const keep = row.kind === 'form' ? JSON.stringify({ name: p.name, template: p.template || '' }) : row.payload;
+  const keep = row.kind === 'form' ? JSON.stringify({ name: p.name, kind: p.kind || '' }) : row.payload;
   db.prepare("UPDATE integration_outbox SET status = 'sent', sent_at = ?, last_error = '', payload = ? WHERE id = ?").run(now, keep, row.id);
   syncFormLink(row, via);
   write({ last_ok_at: now, last_error: '' });
@@ -520,11 +526,11 @@ export function state() {
     sent_24h: n("SELECT COUNT(*) AS n FROM integration_outbox WHERE status = 'sent' AND sent_at >= ?", day),
     last_ok_at: S.last_ok_at || '',
   };
-  const FORM_LABEL = { consentForm: 'Link Form Pernyataan', feedbackForm: 'Link Kritik & Saran' };
+  const FORM_LABEL = { scheduleConfirm: 'Konfirmasi jadwal + Kritik & Saran' };
   const recent = db.prepare('SELECT id, created_at, status, attempts, last_error, payload, kind FROM integration_outbox ORDER BY id DESC LIMIT 8').all().map((r) => {
     let p = {};
     try { p = JSON.parse(r.payload); } catch { /* abaikan */ }
-    const services = r.kind === 'form' ? (FORM_LABEL[p.template] || 'Link form') : (p.services || []).join(', ');
+    const services = r.kind === 'form' ? (FORM_LABEL[p.kind] || 'Pesan ke customer') : (p.services || []).join(', ');
     return { id: r.id, at: r.created_at, status: r.status, error: r.last_error, customer: p.name || '', services };
   });
   const connected = !!(S.api_key && key);

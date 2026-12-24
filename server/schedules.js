@@ -6,7 +6,7 @@ import { createNotification, NOTIFICATION_TYPES as NT } from './notifications.js
 import { resolveCustomer, ints } from './routes/helpers.js';
 import { createRecords } from './records.js';
 import { requestFingerprint, withIdempotency } from './idempotency.js';
-import { consentMap, feedbackMap, autoSendForm, formLinksFor } from './customer-forms.js';
+import { feedbackMap, confirmSchedule, formLinksFor } from './customer-forms.js';
 
 // Logika bisnis jadwal (tanpa HTTP). Dipakai rute staff (Fase 3) dan alur user (Fase 4).
 // Isi catatan (note) dan SOAP tidak pernah masuk log audit.
@@ -118,9 +118,8 @@ function servicesOf(ids) {
 }
 
 // row = baris dari SCHEDULE_SELECT. services boleh diberikan (hasil servicesOf) agar daftar tidak N+1.
-export function toApi(row, { detail = false, staff = false, services, consents, feedbacks } = {}) {
+export function toApi(row, { detail = false, staff = false, services, feedbacks } = {}) {
   const svc = services ?? servicesOf([row.id]).get(row.id);
-  const consentAt = (consents ?? consentMap([row.customer_id])).get(row.customer_id) || '';
   const feedbackAt = (feedbacks ?? feedbackMap([row.id])).get(row.id) || '';
   const hasSoap = !!(row.soap_s || row.soap_o || row.soap_a || row.soap_p);
   const out = {
@@ -145,21 +144,19 @@ export function toApi(row, { detail = false, staff = false, services, consents, 
     approved_at: row.approved_at || '',
     approved_by_name: row.approved_by_name || '',
     services: svc,
-    // Form customer: pernyataan berlaku per customer (versi teks terbaru), kritik & saran per jadwal.
-    consent: { signed: !!consentAt, signed_at: consentAt },
+    // Kritik & saran per jadwal (link dikirim bersama konfirmasi jadwal untuk Calon Customer).
     feedback: { done: !!feedbackAt, at: feedbackAt },
   };
   if (detail) out.soap = hasSoap ? { s: row.soap_s, o: row.soap_o, a: row.soap_a, p: row.soap_p } : null;
   if (staff) out.created_by_name = row.created_by_name || '';
-  if (staff && detail) out.forms = formLinksFor(row.id, row.customer_id); // status kirim/buka/isi link form
+  if (staff && detail) out.forms = formLinksFor(row.id, row.customer_id); // status kirim/buka/isi konfirmasi + link
   return out;
 }
 
 export function toApiList(rows, opts = {}) {
   const map = servicesOf(rows.map((r) => r.id));
-  const consents = consentMap(rows.map((r) => r.customer_id));
   const feedbacks = feedbackMap(rows.map((r) => r.id));
-  return rows.map((r) => toApi(r, { ...opts, services: map.get(r.id), consents, feedbacks }));
+  return rows.map((r) => toApi(r, { ...opts, services: map.get(r.id), feedbacks }));
 }
 
 export const notifBody = (customerName, day, startTime) => `${customerName} · ${day} ${startTime}`;
@@ -234,7 +231,7 @@ export function createSchedule(body, actor, ip = '') {
     setServices(id, serviceIds);
     audit(actor, ip, 'schedule.create', id, { user_id: worker.id, customer_id: customer.id, day, start_time: start, services: serviceIds.length });
     createNotification({ userId: worker.id, type: NT.tugas_baru, scheduleId: id, body: notifBody(customer.name, day, start) });
-    autoSendForm(id, 'consent'); // link Form Pernyataan ke WhatsApp customer (bila belum punya pernyataan berlaku)
+    confirmSchedule(id); // Calon Customer dari WhatsApp: pesan konfirmasi jadwal + link Kritik & Saran (sekali per pengajuan)
     return getSchedule(id);
   });
 }
@@ -322,7 +319,6 @@ export function approveSchedule(id, actor, ip = '') {
     if (!approvalOpen(cur.day)) throw new HttpError(409, approvalClosedMessage(), 'APPROVE_CLOSED');
     const { count } = finishSchedule(cur, { approvedBy: actor.id });
     audit(actor, ip, 'schedule.approve', cur.id, { user_id: cur.user_id, customer_id: cur.customer_id, day: cur.day, services: count });
-    autoSendForm(cur.id, 'feedback'); // link Kritik & Saran setelah terapi selesai
     createNotification({ userId: cur.user_id, type: NT.tugas_selesai, scheduleId: cur.id, body: notifBody(cur.customer_name, cur.day, cur.start_time) });
     return getSchedule(cur.id);
   });
@@ -574,7 +570,6 @@ export function completeSchedule({ user, scheduleId, soap, ip = '' }) {
 
     const { count } = finishSchedule(row, { soap: clean });
     audit(user, ip, 'schedule.complete', row.id, { customer_id: row.customer_id, day: row.day, services: count, soap_parts: SOAP_PARTS.map(([k]) => k) });
-    autoSendForm(row.id, 'feedback');
     createNotification({ userId: row.user_id, type: NT.tugas_selesai, scheduleId: row.id, body: notifBody(row.customer_name, row.day, row.start_time) });
     return { count, customer, schedule: toApi(getScheduleRow(row.id), { detail: true }) };
   });

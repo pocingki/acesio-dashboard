@@ -3,7 +3,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { startServer } from './helpers.mjs';
-const { leadSummary, acceptMessage } = await import('../public/js/customers.js');
+const { leadSummary, acceptMessage, freeWindowText } = await import('../public/js/customers.js');
 
 let srv; let sv; let key;
 const lead = (body) => srv.call('/api/bot/incoming-leads', { method: 'POST', headers: { 'x-api-key': key }, body });
@@ -17,10 +17,22 @@ before(async () => {
 after(async () => { await srv.stop(); });
 
 test('teks ringkasan dan hasil terima', () => {
-  assert.equal(leadSummary(0), 'Tidak ada pengajuan baru');
-  assert.match(leadSummary(3), /3 pengajuan menunggu/);
+  assert.equal(leadSummary(0), 'Tidak ada calon customer baru');
+  assert.match(leadSummary(3), /3 calon customer menunggu dijadwalkan/);
   assert.match(acceptMessage({ linked: false, rm_no: 'RM-9' }), /baru dibuat.*RM-9/);
   assert.match(acceptMessage({ linked: true, rm_no: 'RM-1' }), /sudah terdaftar/);
+  assert.match(acceptMessage({ linked: false, rm_no: 'RM-9', confirm: { queued: true } }), /Konfirmasi jadwal \+ link Kritik & Saran dikirim/);
+  assert.match(acceptMessage({ linked: false, rm_no: 'RM-9', confirm: { skipped: 'PUBLIC_URL kosong' } }), /tidak dikirim otomatis: PUBLIC_URL/);
+  assert.doesNotMatch(acceptMessage({ linked: false, rm_no: 'RM-9', confirm: { skipped: 'sudah' } }), /Konfirmasi/);
+});
+
+test('sisa waktu kirim gratis 24 jam', () => {
+  const at = Date.parse('2026-12-24T10:00:00Z');
+  assert.match(freeWindowText({ free_until: '2026-12-24T15:30:00Z' }, at).text, /5 jam 30 menit/);
+  assert.equal(freeWindowText({ free_until: '2026-12-24T15:30:00Z' }, at).tone, 'ok');
+  assert.equal(freeWindowText({ free_until: '2026-12-24T11:00:00Z' }, at).tone, 'wait');
+  assert.match(freeWindowText({ free_until: '2026-12-24T09:00:00Z' }, at).text, /hubungi customer manual/);
+  assert.match(freeWindowText({}, at).text, /tidak diketahui/);
 });
 
 test('layar customer memuat panel pengajuan', () => {

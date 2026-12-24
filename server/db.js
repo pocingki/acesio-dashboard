@@ -398,6 +398,13 @@ for (const [col, ddl] of [['send_status', "TEXT NOT NULL DEFAULT ''"], ['send_vi
   if (!db.prepare("SELECT 1 FROM pragma_table_info('customer_form_links') WHERE name = ?").get(col)) db.exec(`ALTER TABLE customer_form_links ADD COLUMN ${col} ${ddl}`);
 }
 
+// Kritik & Saran dikirim bersama konfirmasi jadwal (sebelum terapi): nilai kedua = pelayanan admin/booking.
+// Kolom therapist_rating tetap untuk data lama. Tabel pernyataan (consent_texts, consents) dibiarkan apa adanya
+// sebagai arsip; fiturnya sudah diganti S&K di WhatsApp.
+if (!db.prepare("SELECT 1 FROM pragma_table_info('feedback') WHERE name = 'admin_rating'").get()) {
+  db.exec('ALTER TABLE feedback ADD COLUMN admin_rating INTEGER CHECK (admin_rating IS NULL OR admin_rating BETWEEN 1 AND 5)');
+}
+
 // Layanan: database baru diisi 29 kotak awal (SERVICE_COUNT). Setelah itu supervisor bebas menambah, mengubah,
 // dan menghapus; jumlah tidak dikunci lagi, jadi isi awal HANYA dibuat saat tabel masih kosong (kalau tidak,
 // layanan yang sudah dihapus akan muncul lagi setiap server dimulai ulang).

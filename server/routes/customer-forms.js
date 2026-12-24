@@ -1,15 +1,14 @@
-// Rute Form Pernyataan dan Kritik & Saran. Logika ada di server/customer-forms.js.
+// Rute Kritik & Saran (link dikirim bersama konfirmasi jadwal). Logika ada di server/customer-forms.js.
 //  public : /api/public/forms/:token  (customer, tanpa login; dibatasi per IP)
-//  staff  : buat link dari jadwal, lihat pernyataan customer, kelola kritik & saran
-//  sv     : ubah teks pernyataan
+//  staff  : buat/kirim ulang link dari jadwal, status pesan, kelola kritik & saran
+// Form Pernyataan sudah diganti S&K yang disetujui customer di WhatsApp (WA-AMN) sebelum membayar DP.
 import { HttpError } from '../util.js';
 import { clientIp, isSecure } from '../auth.js';
 import { createLimiter } from '../ratelimit.js';
 import { add } from './index.js';
 import { parseId } from './history.js';
 import {
-  createFormLink, publicForm, submitForm, latestConsent, listFeedback, updateFeedback, currentConsentText, setConsentText,
-  FEEDBACK_STATUSES, HEALTH_ITEMS, listFormLinks, FORM_KINDS,
+  createFormLink, publicForm, submitForm, listFeedback, updateFeedback, FEEDBACK_STATUSES, listFormLinks, FORM_KINDS,
 } from '../customer-forms.js';
 
 const viewLimiter = createLimiter({ max: 60, windowMs: 60_000, maxKeys: 10_000 });
@@ -37,26 +36,24 @@ add('GET', '/api/public/forms/:token', 'public', ({ req, params }) => {
 
 add('POST', '/api/public/forms/:token', 'public', ({ req, params, body }) => {
   limit(submitLimiter, req);
-  return submitForm(params.token, body || {}, { ip: clientIp(req), userAgent: req.headers['user-agent'] || '' });
-}, { limit: 512 * 1024 });
+  return submitForm(params.token, body || {});
+}, { limit: 32 * 1024 });
 
 // ---------- staf ----------
 add('POST', '/api/staff/schedules/:id/form-link', 'staff', ({ req, user, params, body }) => (
-  { link: createFormLink({ scheduleId: parseId(params.id, 'ID jadwal'), kind: String(body?.kind || ''), actor: user, ip: clientIp(req), baseUrl: publicBaseUrl(req), send: body?.send === true }) }
+  { link: createFormLink({ scheduleId: parseId(params.id, 'ID jadwal'), kind: String(body?.kind || 'feedback'), actor: user, ip: clientIp(req), baseUrl: publicBaseUrl(req), send: body?.send === true }) }
 ));
 
 const STAGES = ['antre', 'terkirim', 'gagal', 'dilewati', 'dibuka', 'diisi', 'kedaluwarsa'];
 add('GET', '/api/staff/form-links', 'staff', ({ query }) => {
   const kind = String(query.kind || '').trim();
   const stage = String(query.stage || '').trim();
-  if (kind && !FORM_KINDS.includes(kind)) throw new HttpError(400, 'Jenis form harus consent atau feedback');
+  if (kind && !FORM_KINDS.includes(kind)) throw new HttpError(400, 'Jenis form harus feedback');
   if (stage && !STAGES.includes(stage)) throw new HttpError(400, 'Status tidak dikenal');
   const page = query.page ? Number(query.page) : 1;
   if (!Number.isInteger(page) || page < 1) throw new HttpError(400, 'page harus berupa angka bulat positif');
-  return listFormLinks({ kind: kind || undefined, stage: stage || undefined, page });
+  return listFormLinks({ stage: stage || undefined, page });
 });
-
-add('GET', '/api/staff/customers/:id/consent', 'staff', ({ params }) => latestConsent(parseId(params.id, 'ID customer')));
 
 add('GET', '/api/staff/feedback', 'staff', ({ query }) => {
   const status = String(query.status || '').trim();
@@ -69,8 +66,3 @@ add('GET', '/api/staff/feedback', 'staff', ({ query }) => {
 add('PATCH', '/api/staff/feedback/:id', 'staff', ({ req, user, params, body }) => (
   { item: updateFeedback(parseId(params.id, 'ID kritik & saran'), body || {}, user, clientIp(req)) }
 ));
-
-// ---------- supervisor ----------
-add('GET', '/api/sv/consent-text', 'sv', () => ({ text: currentConsentText(), health_items: HEALTH_ITEMS }));
-
-add('PUT', '/api/sv/consent-text', 'sv', ({ req, user, body }) => ({ text: setConsentText(body?.body, user, clientIp(req)) }));

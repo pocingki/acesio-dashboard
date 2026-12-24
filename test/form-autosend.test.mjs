@@ -1,12 +1,13 @@
-// Kirim otomatis link Form Pernyataan (saat jadwal dibuat) dan Kritik & Saran (saat jadwal selesai) lewat WA-AMN,
-// beserta status di dashboard: antre -> terkirim (teks/template) -> dibuka -> diisi, dan gagal + kirim ulang.
+// Konfirmasi jadwal + link Kritik & Saran lewat WA-AMN untuk Calon Customer (dari WhatsApp, sudah bayar DP + setuju S&K):
+// dikirim sekali saat jadwalnya dibuat, sebagai pesan biasa (kind scheduleConfirm). Lewat 24 jam -> WA-AMN menolak
+// WINDOW_CLOSED, status gagal + peringatan "hubungi manual", tidak dicoba ulang. Jadwal biasa tidak dikirimi apa pun.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { startServer, createVisit, VALID_SOAP } from './helpers.mjs';
+import { startServer, createVisit } from './helpers.mjs';
 
 const KEY = 'amk_ab12cd34.' + 'y'.repeat(43);
-const fake = { messages: [], scopes: ['leads:write', 'events:write', 'messages:send'], reject: null, via: 'template' };
+const fake = { messages: [], scopes: ['leads:write', 'events:write', 'messages:send'], reject: null };
 const amnan = http.createServer((req, res) => {
   let raw = '';
   req.on('data', (d) => { raw += d; });
@@ -19,7 +20,7 @@ const amnan = http.createServer((req, res) => {
     if (url.pathname === '/api/v1/messages') {
       if (fake.reject) { const r = fake.reject; fake.reject = null; return send(r.status, r.body); }
       fake.messages.push({ body, idem: req.headers['idempotency-key'] });
-      return send(200, { ok: true, waId: 'w1', via: fake.via });
+      return send(200, { ok: true, waId: 'w1', via: 'text' });
     }
     return send(200, { ok: true });
   });
@@ -27,8 +28,11 @@ const amnan = http.createServer((req, res) => {
 await new Promise((r) => amnan.listen(0, '127.0.0.1', r));
 const code = 'AMN1.' + Buffer.from(JSON.stringify({ u: `http://127.0.0.1:${amnan.address().port}`, k: KEY })).toString('base64url');
 
-let srv; let sv; let therapist; let therapistId;
+const dayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' });
+const TOMORROW = dayFmt.format(new Date(Date.now() + 86400000));
+let srv; let sv; let therapistId; let botKey;
 const call = (p, body, who = sv, method = body === undefined ? 'GET' : 'POST') => srv.call(p, { method, body, cookie: who.cookie });
+const bot = (p, body) => srv.call(p, { method: 'POST', body, headers: { 'x-api-key': botKey } });
 const waitFor = async (fn, ms = 8000) => {
   const t = Date.now();
   for (;;) {
@@ -40,102 +44,134 @@ const waitFor = async (fn, ms = 8000) => {
 };
 const detail = async (id) => (await call(`/api/staff/schedules/${id}`)).json.schedule;
 let n = 0;
-const newCustomer = async (phone = '081234567001') => {
-  const r = await call('/api/staff/customers', { rm_no: `RM-A${++n}`, name: `Dewi Lestari ${n}`, phone });
+// Calon Customer dari WA-AMN ("Selesaikan percakapan" -> Sudah bayar DP).
+const candidate = async (phone, lastAgoMs = 60_000) => {
+  n += 1;
+  const r = await bot('/api/bot/incoming-leads', {
+    name: `Dewi Lestari ${n}`, phone, wa_lead_id: `L${n}`,
+    data: {
+      booking_id: `bk-${n}`, dp_paid_at: new Date().toISOString(), last_customer_at: new Date(Date.now() - lastAgoMs).toISOString(),
+      terms_version: 2, terms_at: new Date().toISOString(), terms_text: 'DP tidak dapat dikembalikan.', terms_summary: 'Nama: Dewi',
+    },
+  });
   assert.equal(r.status, 200, r.text);
   return r.json.id;
 };
+const schedule = (leadId, startTime = '09:00') => call(`/api/staff/incoming-leads/${leadId}/accept`, { user_id: therapistId, day: TOMORROW, start_time: startTime, service_ids: [1] });
 
 before(async () => {
-  srv = await startServer({ env: { PUBLIC_URL: 'https://acesio.contoh.id', FORM_QUIET_HOURS: 'off' } });
+  srv = await startServer({ env: { PUBLIC_URL: 'https://acesio.contoh.id' } });
   sv = await srv.login();
   therapistId = (await call('/api/sv/accounts', { username: 'terapis1', name: 'Terapis Satu', password: 'Password-Terapis-1', role: 'user' })).json.id;
-  therapist = await srv.login('terapis1', 'Password-Terapis-1');
+  botKey = (await call('/api/sv/integration/bot-key', {})).json.new_bot_key;
 });
 after(async () => { await srv.stop(); amnan.close(); });
 
-test('belum tersambung: tidak ada kiriman, dashboard memberi alasannya', async () => {
-  const cid = await newCustomer();
-  const s = await createVisit(srv, sv.cookie, { userId: therapistId, customerId: cid });
-  const d = await detail(s.id);
-  assert.equal(d.forms.consent, null);
-  assert.equal(d.forms.auto.ready, false);
-  assert.match(d.forms.auto.reason, /belum tersambung/);
-  const r = await call(`/api/staff/schedules/${s.id}/form-link`, { kind: 'consent', send: true });
-  assert.equal(r.status, 409);
-  assert.equal(r.json.code, 'SEND_NOT_READY');
+test('antrean Calon Customer: DP, S&K, sisa waktu kirim gratis; booking_id yang sama tidak dobel', async () => {
+  const id = await candidate('081234567010', 2 * 3_600_000);
+  const again = await bot('/api/bot/incoming-leads', { name: 'Dewi', phone: '081234567010', wa_lead_id: 'Lx', data: { booking_id: `bk-${n}` } });
+  assert.equal(again.json.replayed, true);
+  assert.equal(again.json.id, id);
+  const lead = (await call('/api/staff/incoming-leads')).json.leads.find((l) => l.id === id);
+  assert.ok(lead.wa.dp_paid_at);
+  assert.equal(lead.wa.terms.version, 2);
+  assert.ok(lead.wa.free_left_ms > 21 * 3_600_000 && lead.wa.free_left_ms < 22 * 3_600_000, String(lead.wa.free_left_ms));
+  assert.equal((await call(`/api/staff/incoming-leads/${id}/reject`, {})).status, 200);
 });
 
-test('tersambung + menyala: pernyataan dikirim saat jadwal dibuat, kritik & saran saat selesai, status lengkap', async () => {
+test('belum tersambung: jadwal dibuat, konfirmasi tidak dikirim dan alasannya terlihat', async () => {
+  const id = await candidate('081234567001');
+  const r = await schedule(id);
+  assert.equal(r.status, 200, r.text);
+  assert.match(r.json.confirm.skipped, /belum tersambung/);
+  const d = await detail(r.json.schedule.id);
+  assert.equal(d.forms.feedback, null);
+  assert.equal(d.forms.candidate, true);
+  const s = await call(`/api/staff/schedules/${r.json.schedule.id}/form-link`, { kind: 'feedback', send: true });
+  assert.equal(s.status, 409);
+  assert.equal(s.json.code, 'SEND_NOT_READY');
+});
+
+test('tersambung: jadwal Calon Customer -> konfirmasi + link terkirim sekali; jadwal biasa tidak dikirimi', async () => {
   assert.equal((await call('/api/sv/integration/connect', { code })).status, 200);
   assert.equal((await call('/api/sv/integration', { enabled: true }, sv, 'PUT')).status, 200);
   const st = (await call('/api/sv/integration')).json;
   assert.equal(st.send_forms, true);
   assert.equal(st.can_send_forms, true);
 
-  const cid = await newCustomer('081234567002');
-  const s = await createVisit(srv, sv.cookie, { userId: therapistId, customerId: cid });
-  const msg = await waitFor(() => fake.messages.find((m) => m.body.template === 'consentForm' && m.body.phone === '6281234567002'));
-  assert.match(msg.body.text, /Form Pernyataan/);
-  assert.match(msg.body.vars.link, /^https:\/\/acesio\.contoh\.id\/f\//);
+  const id = await candidate('081234567002');
+  const r = await schedule(id, '10:00');
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.confirm.queued, true);
+  const sid = r.json.schedule.id;
+  const msg = await waitFor(() => fake.messages.find((m) => m.body.phone === '6281234567002'));
+  assert.equal(msg.body.kind, 'scheduleConfirm');
+  assert.equal(msg.body.text, undefined, 'teks disusun WA-AMN dari Pengaturan');
   assert.equal(msg.body.vars.nama, 'Dewi');
-  const sent = await waitFor(async () => { const d = await detail(s.id); return d.forms.consent?.send_status === 'terkirim' && d; });
-  assert.equal(sent.forms.consent.send_via, 'template');
-  assert.equal(sent.forms.consent.stage, 'terkirim');
-  assert.equal(sent.forms.consent.auto, true);
+  assert.equal(msg.body.vars.tanggal, TOMORROW);
+  assert.equal(msg.body.vars.jam, '10:00');
+  assert.ok(msg.body.vars.layanan.length > 0);
+  assert.match(msg.body.vars.link, /^https:\/\/acesio\.contoh\.id\/f\//);
+  assert.ok(!JSON.stringify(msg.body).includes('Terapis Satu'), 'tanpa nama terapis');
+  const sent = await waitFor(async () => { const d = await detail(sid); return d.forms.feedback?.send_status === 'terkirim' && d; });
+  assert.equal(sent.forms.feedback.auto, true);
 
-  // Jadwal kedua untuk customer yang sama: link pernyataan masih berlaku, jadi tidak dikirim lagi.
+  // Jadwal biasa (bukan dari WA) tidak dikirimi apa pun.
   const before2 = fake.messages.length;
-  await createVisit(srv, sv.cookie, { userId: therapistId, customerId: cid, startTime: '13:00', endTime: '14:00' });
-  await new Promise((r) => setTimeout(r, 800));
-  assert.equal(fake.messages.length, before2, 'tidak mengirim ulang pernyataan');
+  const c = (await call('/api/staff/customers', { rm_no: 'RM-B1', name: 'Biasa Saja', phone: '081234567099' })).json.id;
+  await createVisit(srv, sv.cookie, { userId: therapistId, customerId: c });
+  await new Promise((res) => setTimeout(res, 800));
+  assert.equal(fake.messages.length, before2);
 
-  // Customer membuka lalu mengisi -> stage dibuka -> diisi.
+  // Kritik & Saran langsung bisa diisi (sebelum terapi).
   const token = msg.body.vars.link.split('/f/')[1];
-  const form = await srv.call(`/api/public/forms/${token}`);
-  assert.equal(form.status, 200);
-  assert.equal((await detail(s.id)).forms.consent.stage, 'dibuka');
-
-  // Terapi selesai -> Kritik & Saran terkirim otomatis.
-  const done = await call('/api/records', { schedule_id: s.id, soap: VALID_SOAP }, therapist);
-  assert.equal(done.status, 200, done.text);
-  const fb = await waitFor(() => fake.messages.find((m) => m.body.template === 'feedbackForm' && m.body.phone === '6281234567002'));
-  assert.match(fb.body.text, /Kritik & Saran/);
-  await waitFor(async () => (await detail(s.id)).forms.feedback?.send_status === 'terkirim');
-  const ft = fb.body.vars.link.split('/f/')[1];
-  assert.equal((await srv.call(`/api/public/forms/${ft}`, { method: 'POST', body: { rating: 5, saran: 'Mantap' } })).status, 200);
-  assert.equal((await detail(s.id)).forms.feedback.stage, 'diisi');
+  assert.equal((await srv.call(`/api/public/forms/${token}`)).status, 200);
+  assert.equal((await detail(sid)).forms.feedback.stage, 'dibuka');
+  assert.equal((await srv.call(`/api/public/forms/${token}`, { method: 'POST', body: { rating: 5, admin_rating: 5, saran: 'Mantap' } })).status, 200);
+  assert.equal((await detail(sid)).forms.feedback.stage, 'diisi');
 
   const list = (await call('/api/staff/form-links?stage=diisi')).json;
-  assert.ok(list.items.some((x) => x.kind === 'feedback' && x.schedule.id === s.id));
+  assert.ok(list.items.some((x) => x.schedule.id === sid));
   assert.equal((await call('/api/staff/form-links?stage=salah')).status, 400);
-  assert.equal((await call('/api/staff/form-links', undefined, therapist)).status, 403);
 });
 
-test('gagal di WA-AMN (template belum diatur): status gagal + alasan, lalu kirim ulang manual berhasil', async () => {
-  fake.reject = { status: 409, body: { error: 'Customer belum chat dalam 24 jam terakhir, dan template WhatsApp untuk pesan ini belum diatur di WA-AMN.', code: 'TEMPLATE_REQUIRED' } };
-  const cid = await newCustomer('081234567003');
-  const s = await createVisit(srv, sv.cookie, { userId: therapistId, customerId: cid });
-  const failed = await waitFor(async () => { const d = await detail(s.id); return d.forms.consent?.send_status === 'gagal' && d; });
-  assert.match(failed.forms.consent.send_error, /template WhatsApp/);
-  assert.equal(failed.forms.consent.stage, 'gagal');
-
-  fake.via = 'text';
-  const r = await call(`/api/staff/schedules/${s.id}/form-link`, { kind: 'consent', send: true });
+test('diterima tanpa jadwal: konfirmasi dikirim saat jadwal pertamanya dibuat', async () => {
+  const id = await candidate('081234567005');
+  const r = await call(`/api/staff/incoming-leads/${id}/accept`, {});
   assert.equal(r.status, 200, r.text);
-  assert.equal(r.json.link.sent, true);
-  const ok = await waitFor(async () => { const d = await detail(s.id); return d.forms.consent?.send_status === 'terkirim' && d; });
-  assert.equal(ok.forms.consent.send_via, 'text');
+  assert.equal(r.json.confirm, null);
+  const s = await createVisit(srv, sv.cookie, { userId: therapistId, customerId: r.json.customer_id });
+  const msg = await waitFor(() => fake.messages.find((m) => m.body.phone === '6281234567005'));
+  assert.equal(msg.body.kind, 'scheduleConfirm');
+  assert.equal((await detail(s.id)).forms.candidate, true);
+  // Jadwal berikutnya untuk customer yang sama tidak dikirimi lagi.
+  const before2 = fake.messages.length;
+  await createVisit(srv, sv.cookie, { userId: therapistId, customerId: r.json.customer_id, startTime: '13:00', endTime: '14:00' });
+  await new Promise((res) => setTimeout(res, 800));
+  assert.equal(fake.messages.length, before2);
 });
 
-test('kirim form bisa dimatikan dari menu Integrasi', async () => {
+test('lewat 24 jam (WINDOW_CLOSED): tidak dikirim, gagal tetap, staf diminta hubungi manual', async () => {
+  fake.reject = { status: 409, body: { error: 'Customer belum chat dalam 24 jam terakhir.', code: 'WINDOW_CLOSED' } };
+  const id = await candidate('081234567003', 30 * 3_600_000);
+  const r = await schedule(id, '11:00');
+  assert.equal(r.status, 200, r.text);
+  const sid = r.json.schedule.id;
+  const failed = await waitFor(async () => { const d = await detail(sid); return d.forms.feedback?.send_status === 'gagal' && d; });
+  assert.match(failed.forms.feedback.send_error, /Hubungi customer manual/);
+  const notif = (await call('/api/my/notifications')).json;
+  assert.ok((notif.notifications || notif.items || []).some((x) => /hubungi customer manual/.test(x.title)));
+  const lead = (await call('/api/staff/incoming-leads')).json.leads.find((l) => l.id === id);
+  assert.equal(lead, undefined, 'sudah dijadwalkan, keluar dari antrean');
+});
+
+test('kirim bisa dimatikan dari menu Integrasi', async () => {
   assert.equal((await call('/api/sv/integration', { send_forms: false }, sv, 'PUT')).status, 200);
   const before = fake.messages.length;
-  const cid = await newCustomer('081234567004');
-  const s = await createVisit(srv, sv.cookie, { userId: therapistId, customerId: cid });
-  await new Promise((r) => setTimeout(r, 800));
+  const id = await candidate('081234567004');
+  const r = await schedule(id, '15:00');
+  assert.equal(r.status, 200, r.text);
+  assert.match(r.json.confirm.skipped, /dimatikan/);
+  await new Promise((res) => setTimeout(res, 800));
   assert.equal(fake.messages.length, before);
-  const d = await detail(s.id);
-  assert.equal(d.forms.auto.ready, false);
-  assert.match(d.forms.auto.reason, /dimatikan/);
 });

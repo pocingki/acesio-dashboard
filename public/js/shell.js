@@ -40,7 +40,7 @@ export function createShell({ user, tabs, onSelect, onLogout, actions = [], alia
   const dockButtons = new Map();
   let moreBtn = null;
   const DOCK_ICON = { home: 'home', schedule: 'calendar', history: 'users', report: 'chart', customers: 'users', 'form-status': 'check', feedback: 'bell' };
-  const DOCK_LABEL = { home: 'Beranda', schedule: 'Jadwal', history: 'Riwayat', report: 'Laporan', customers: 'Customer', 'form-status': 'Form', feedback: 'Kritik' };
+  const DOCK_LABEL = { home: 'Beranda', schedule: 'Jadwal', history: 'Riwayat', report: 'Laporan', customers: 'Customer', 'form-status': 'Pesan', feedback: 'Kritik' };
   const dockItem = (id, label, ic, onclick) => {
     const b = h('button', { class: 'dock__btn', type: 'button', onclick }, icon(ic, 22), h('span', null, label));
     if (id) dockButtons.set(id, b);

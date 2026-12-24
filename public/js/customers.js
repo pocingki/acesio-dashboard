@@ -81,15 +81,39 @@ export function rangeLabel({ offset, shown, total, noun }) {
 
 // ======================= MENU CUSTOMER =======================
 
-// ---------- pengajuan masuk dari WhatsApp ----------
+// ---------- Calon Customer dari WhatsApp ----------
+// Calon Customer = sudah bayar DP dan setuju S&K di WhatsApp (admin WA-AMN menekan "Selesaikan percakapan").
 export function leadSummary(n) {
-  return n ? `${fmtNum(n)} pengajuan menunggu keputusan` : 'Tidak ada pengajuan baru';
+  return n ? `${fmtNum(n)} calon customer menunggu dijadwalkan` : 'Tidak ada calon customer baru';
 }
 export function acceptMessage(r) {
   const sch = r.schedule ? ` Jadwal ${r.schedule.day} ${r.schedule.start_time} untuk ${r.schedule.worker}.` : '';
+  const c = r.confirm;
+  const conf = !c ? '' : c.queued ? ' Konfirmasi jadwal + link Kritik & Saran dikirim ke WhatsApp customer.'
+    : c.skipped && c.skipped !== 'sudah' ? ` Konfirmasi tidak dikirim otomatis: ${c.skipped}` : '';
   return r.linked
-    ? `Nomor ini sudah terdaftar. Dihubungkan ke customer ${r.rm_no || 'yang ada'}.${sch}`
-    : `Customer baru dibuat dengan No RM ${r.rm_no}.${sch}`;
+    ? `Nomor ini sudah terdaftar. Dihubungkan ke customer ${r.rm_no || 'yang ada'}.${sch}${conf}`
+    : `Customer baru dibuat dengan No RM ${r.rm_no}.${sch}${conf}`;
+}
+
+// Sisa waktu kirim pesan gratis (24 jam sejak pesan terakhir customer) -> { text, tone }.
+export function freeWindowText(wa, at = Date.now()) {
+  if (!wa?.free_until) return { text: 'Waktu chat terakhir customer tidak diketahui', tone: '' };
+  const left = Date.parse(wa.free_until) - at;
+  if (!(left > 0)) return { text: 'Lewat 24 jam: konfirmasi tidak terkirim otomatis, hubungi customer manual', tone: 'late' };
+  const hrs = Math.floor(left / 3_600_000);
+  const min = Math.floor((left % 3_600_000) / 60_000);
+  return { text: `Sisa waktu kirim gratis: ${hrs ? `${hrs} jam ` : ''}${min} menit`, tone: left < 3 * 3_600_000 ? 'wait' : 'ok' };
+}
+
+function waLines(wa) {
+  if (!wa) return [];
+  const free = freeWindowText(wa);
+  return [
+    wa.dp_paid_at ? h('small', null, h('span', { class: 'pill pill--ok' }, 'DP lunas'), ` ${fmtDate(wa.dp_paid_at)}`) : null,
+    wa.terms ? h('small', { title: wa.terms.text }, `S&K v${wa.terms.version} disetujui${wa.terms.at ? ` ${fmtDate(wa.terms.at)}` : ''}`) : null,
+    h('small', null, h('span', { class: `pill${free.tone ? ` pill--${free.tone}` : ''}` }, free.text)),
+  ];
 }
 
 // Isi permintaan Terima dari isian dialog. Kolom jadwal diisi semua atau tidak sama sekali.
@@ -145,6 +169,8 @@ function acceptDialog(lead, onDone) {
   }
   const content = h('div', { class: 'stack' },
     h('p', null, h('b', null, lead.name), h('br'), h('small', { class: 'muted' }, bookingText(b))),
+    lead.wa ? h('div', { class: 'stack' }, ...waLines(lead.wa)) : null,
+    lead.wa?.dp_paid_at ? h('p', { class: 'hint' }, 'Setelah "Terima dan buat jadwal", customer otomatis menerima pesan bahwa jadwal sudah dibuat (tanpa nama terapis), pengingat agar tidak telat, dan link Kritik & Saran.') : null,
     field('Petugas', worker), field('Tanggal', day), field('Jam mulai', start),
     h('div', { class: 'field' }, h('label', null, 'Layanan'), grid),
     msg,
@@ -152,14 +178,14 @@ function acceptDialog(lead, onDone) {
       h('button', { class: 'btn btn--ghost', type: 'button', onclick: () => modal.close() }, 'Batal'),
       h('button', { class: 'btn', type: 'button', onclick: () => submit(false) }, 'Terima tanpa jadwal'),
       h('button', { class: 'btn btn--primary', type: 'button', onclick: () => submit(true) }, 'Terima dan buat jadwal')));
-  const modal = openModal({ title: 'Terima pengajuan', content, wide: true });
+  const modal = openModal({ title: lead.wa?.dp_paid_at ? 'Jadwalkan calon customer' : 'Terima pengajuan', content, wide: true });
 }
 
 function leadsPanel(onAccepted) {
   const list = h('div', { class: 'leads__list' });
-  const head = h('b', null, 'Pengajuan dari WhatsApp');
+  const head = h('b', null, 'Calon Customer (dari WA)');
   const sub = h('small', { class: 'muted', role: 'status' }, 'Memuat…');
-  const box = h('section', { class: 'leads', id: 'leads-box', hidden: true, 'aria-label': 'Pengajuan dari WhatsApp' },
+  const box = h('section', { class: 'leads', id: 'leads-box', hidden: true, 'aria-label': 'Calon Customer dari WhatsApp' },
     h('div', { class: 'leads__head' }, head, sub), list);
 
   async function act(lead, kind) {
@@ -185,9 +211,10 @@ function leadsPanel(onAccepted) {
           h('b', null, l.name),
           h('small', { class: 'muted' }, [l.phone ? fmtPhone(l.phone) : 'Tanpa nomor', l.platform, fmtDate(l.created_at)].filter(Boolean).join(' · ')),
           h('small', null, bookingText(l.booking)),
+          ...waLines(l.wa),
           l.note ? h('small', null, l.note) : null),
         h('div', { class: 'leads__act' },
-          h('button', { class: 'btn btn--primary btn--sm', type: 'button', onclick: () => acceptDialog(l, () => { load(); onAccepted(); }) }, 'Terima'),
+          h('button', { class: 'btn btn--primary btn--sm', type: 'button', onclick: () => acceptDialog(l, () => { load(); onAccepted(); }) }, l.wa?.dp_paid_at ? 'Jadwalkan' : 'Terima'),
           h('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: () => act(l, 'reject') }, 'Tolak')))));
     } catch { box.hidden = true; }
   }

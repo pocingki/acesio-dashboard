@@ -201,18 +201,18 @@ export function openIntegrationDrawer(onState) {
         onChange: (on) => run(() => put({ send_visit: on })),
       }),
       toggle({
-        id: 'intg-forms', label: 'Kirim form ke customer lewat WhatsApp', on: s.send_forms,
-        desc: 'Link Form Pernyataan dikirim saat jadwal dibuat (bila customer belum punya pernyataan yang berlaku), dan link Kritik & Saran setelah jadwal selesai (malam hari ditunda ke 08.00). Status kirim, dibuka, dan diisi tampil di detail jadwal dan menu Status Form.',
+        id: 'intg-forms', label: 'Kirim konfirmasi jadwal + Kritik & Saran lewat WhatsApp', on: s.send_forms,
+        desc: 'Saat jadwal untuk Calon Customer (dari WhatsApp, sudah bayar DP) dibuat, customer menerima pesan bahwa jadwal sudah dibuat, pengingat agar tidak telat, dan link Kritik & Saran. Status kirim, dibuka, dan diisi tampil di detail jadwal dan menu Status Pesan.',
         onChange: (on) => run(() => put({ send_forms: on })),
       }),
       s.send_forms && !s.can_send_forms
         ? h('p', { class: 'intg-err' }, 'Kunci WhatsApp ini belum boleh mengirim pesan (izin messages:send). Minta admin WA-AMN menambah izin itu, lalu tekan Tes sambungan.')
         : null,
       s.send_forms && !s.public_url
-        ? h('p', { class: 'intg-err' }, 'Alamat internet Acesio belum diisi (PUBLIC_URL di .env, mis. https://acesio.klinikanda.id). Tanpa itu link tidak bisa dibuka customer, jadi form belum dikirim.')
+        ? h('p', { class: 'intg-err' }, 'Alamat internet Acesio belum diisi (PUBLIC_URL di .env, mis. https://acesio.klinikanda.id). Tanpa itu link tidak bisa dibuka customer, jadi pesan belum dikirim.')
         : null,
       s.send_forms
-        ? h('p', { class: 'hint' }, 'Di luar 24 jam sejak chat terakhir customer, WhatsApp resmi mewajibkan template. Atur template "form pernyataan" dan "kritik & saran" di WA-AMN: Pengaturan > Template WhatsApp (placeholder {link}).')
+        ? h('p', { class: 'hint' }, 'Pesan hanya dikirim gratis, dalam 24 jam sejak chat terakhir customer. Lewat dari itu pesan tidak dikirim dan staf diminta menghubungi customer manual. Teks pesan diatur di WA-AMN: Pengaturan > Agen CRM > Konfirmasi jadwal + Kritik & Saran.')
         : null,
       null);
   }

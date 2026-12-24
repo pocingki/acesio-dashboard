@@ -6,6 +6,7 @@ import { cleanCustomer, insertCustomer, findByRm, nextRmNo, parseGender, parseBi
 import { createSchedule } from './schedules.js';
 import { notifyStaff } from './notifications.js';
 import { bookingOf, workerBusy, bookingConfig } from './booking.js';
+import { confirmSchedule, waInfo } from './customer-forms.js';
 
 const nowIso = () => new Date().toISOString();
 const clip = (v, max) => String(v ?? '').trim().slice(0, max);
@@ -35,7 +36,13 @@ export function receiveIncoming(body) {
   const phone = phoneRaw ? normalizePhone(phoneRaw) : '';
   if (phoneRaw && !phone) throw new HttpError(400, 'Nomor WhatsApp tidak valid');
   const waLeadId = clip(body?.wa_lead_id, 100);
-  if (waLeadId) {
+  // Satu lead WhatsApp bisa booking berkali-kali: tiap booking punya booking_id sendiri (S&K disetujui per booking).
+  const bookingId = clip(body?.data?.booking_id, 100);
+  if (bookingId) {
+    const existing = db.prepare(`SELECT id FROM incoming_leads WHERE json_extract(raw_data, '$.booking_id') = ?
+      AND status IN ('pending', 'accepted') ORDER BY id DESC LIMIT 1`).get(bookingId);
+    if (existing) return { ok: true, id: Number(existing.id), replayed: true, message: 'Booking ini sudah ada di Acesio' };
+  } else if (waLeadId) {
     const existing = db.prepare(`
       SELECT id FROM incoming_leads
       WHERE wa_lead_id = ? AND status IN ('pending', 'accepted')
@@ -59,6 +66,7 @@ export function receiveIncoming(body) {
   const bk = bookingOf(JSON.stringify(body?.data && typeof body.data === 'object' ? body.data : {}));
   notifyStaff({
     type: 'pengajuan_baru',
+    title: bookingId ? 'Calon Customer baru: sudah bayar DP, perlu dijadwalkan' : undefined,
     body: [name, phone || null, bk.day ? `${bk.day}${bk.time ? ` ${bk.time}` : ''}` : null].filter(Boolean).join(' · '),
   });
   return { ok: true, id: Number(info.lastInsertRowid), replayed: false, message: 'Permohonan customer baru berhasil diterima di Acesio' };
@@ -68,7 +76,7 @@ export function listPending(limit = 50) {
   return db.prepare(`
     SELECT id, wa_lead_id, name, phone, platform, keyword, note, created_at, raw_data
     FROM incoming_leads WHERE status = 'pending' ORDER BY id LIMIT ?`).all(limit)
-    .map(({ raw_data, ...r }) => ({ ...r, booking: bookingOf(raw_data) }));
+    .map(({ raw_data, ...r }) => ({ ...r, booking: bookingOf(raw_data), wa: waInfo(raw_data) }));
 }
 
 function takePending(id) {
@@ -126,7 +134,9 @@ export function acceptIncoming(id, user, rawRm = '', sched = null, ip = '') {
       SET status = 'accepted', rm_no = ?, customer_id = ?, schedule_id = ?, processed_at = ?, processed_by = ?
       WHERE id = ? AND status = 'pending'`).run(rm, customerId, scheduleId, nowIso(), user.id, id);
     if (!changed.changes) throw new HttpError(409, 'Permohonan ini sudah diproses');
-    return { ok: true, id, customer_id: customerId, rm_no: rm, linked, schedule };
+    // Calon Customer langsung dijadwalkan: kirim konfirmasi jadwal + link Kritik & Saran (gratis bila masih 24 jam).
+    const confirm = scheduleId ? confirmSchedule(scheduleId) : null;
+    return { ok: true, id, customer_id: customerId, rm_no: rm, linked, schedule, confirm, wa: waInfo(row.raw_data) };
   });
 }
 

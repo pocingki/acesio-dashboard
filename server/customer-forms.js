@@ -1,8 +1,10 @@
-// Form untuk customer (tanpa login), diisi lewat link unik /f/<token> yang dibuat admin/supervisor dari detail jadwal:
-//  - consent  : Form Pernyataan sebelum terapi (kondisi kesehatan + persetujuan + tanda tangan).
-//               Cukup sekali per customer; wajib diisi ulang bila supervisor mengganti teks pernyataan (versi baru).
-//  - feedback : Kritik & Saran setelah terapi (nilai kepuasan + teks), ditindaklanjuti admin di menu Kritik & Saran.
-// Token hanya disimpan sebagai hash SHA-256; link berlaku terbatas dan hanya bisa dikirim sekali.
+// Kritik & Saran customer (tanpa login), diisi lewat link unik /f/<token>.
+// Link dikirim bersama PESAN KONFIRMASI JADWAL ke WhatsApp customer (lewat WA-AMN) saat jadwal untuk Calon Customer
+// dibuat: Calon Customer = pengajuan dari WhatsApp yang sudah bayar DP dan setuju S&K. Pesan hanya dikirim gratis,
+// dalam 24 jam sejak pesan terakhir customer; lewat dari itu WA-AMN menolak (WINDOW_CLOSED) dan admin diminta
+// menghubungi customer manual. Teks pesan diatur di Pengaturan WA-AMN (Agen CRM).
+// Form bisa langsung diisi dan menilai pelayanan booking/admin (nama terapis tidak disebut).
+// Token hanya disimpan sebagai hash SHA-256; link berlaku terbatas dan hanya bisa diisi sekali.
 // Modul ini tidak mengimpor schedules.js (schedules.js yang memakai status dari sini), jadi tidak ada impor melingkar.
 import crypto from 'node:crypto';
 import { db, tx } from './db.js';
@@ -11,42 +13,12 @@ import { logAudit } from './audit.js';
 import { notifyStaff, NOTIFICATION_TYPES as NT } from './notifications.js';
 import { formSendReady, enqueueFormMessage } from './integration.js';
 
-export const FORM_KINDS = Object.freeze(['consent', 'feedback']);
-export const LINK_DAYS = Object.freeze({ consent: 14, feedback: 7 });
+export const FORM_KINDS = Object.freeze(['feedback']);
+export const LINK_DAYS = Object.freeze({ feedback: 30 });
 export const FEEDBACK_STATUSES = Object.freeze(['baru', 'ditindaklanjuti', 'selesai']);
 export const FEEDBACK_PAGE_SIZE = 50;
 export const TEXT_MAX = 2000;
-export const CONSENT_BODY_MIN = 50;
-export const CONSENT_BODY_MAX = 8000;
-const SIGNATURE_MAX = 300 * 1024; // data URL PNG
-
-// Daftar kondisi kesehatan yang ditanyakan (id tetap; label boleh diperbaiki tanpa merusak data lama,
-// karena yang disimpan di pernyataan adalah salinan labelnya).
-export const HEALTH_ITEMS = Object.freeze([
-  { id: 'hamil', label: 'Sedang hamil atau kemungkinan hamil' },
-  { id: 'hipertensi', label: 'Tekanan darah tinggi (hipertensi)' },
-  { id: 'jantung', label: 'Penyakit jantung atau memakai alat pacu jantung' },
-  { id: 'diabetes', label: 'Diabetes (kencing manis)' },
-  { id: 'operasi', label: 'Operasi dalam 6 bulan terakhir' },
-  { id: 'cedera', label: 'Patah tulang, dislokasi, atau cedera baru (kurang dari 2 minggu)' },
-  { id: 'darah', label: 'Gangguan pembekuan darah atau minum obat pengencer darah' },
-  { id: 'osteoporosis', label: 'Osteoporosis (tulang keropos)' },
-  { id: 'kanker', label: 'Kanker atau tumor' },
-  { id: 'epilepsi', label: 'Epilepsi (ayan) atau riwayat kejang' },
-  { id: 'kulit', label: 'Luka, infeksi, atau penyakit kulit di area yang akan diterapi' },
-  { id: 'alergi', label: 'Alergi (obat, minyak, plester, atau bahan lain)' },
-]);
-
-export const DEFAULT_CONSENT_TEXT = [
-  'Dengan menandatangani form ini, saya menyatakan bahwa:',
-  '1. Terapis telah menjelaskan layanan fisioterapi yang akan saya terima, tujuan, serta cara pelaksanaannya, dan saya diberi kesempatan untuk bertanya.',
-  '2. Saya memahami bahwa setelah terapi dapat timbul reaksi wajar yang bersifat sementara, seperti pegal, nyeri otot, kemerahan, atau memar ringan.',
-  '3. Saya memahami bahwa hasil terapi berbeda pada setiap orang dan dipengaruhi kondisi tubuh, kedisiplinan latihan, serta anjuran yang saya jalankan, sehingga tidak ada jaminan kesembuhan dalam jumlah sesi tertentu.',
-  '4. Informasi kondisi kesehatan yang saya isi di form ini benar dan lengkap. Saya akan memberi tahu terapis bila ada perubahan kondisi atau bila saya merasa tidak nyaman selama terapi.',
-  '5. Saya bersedia mengikuti anjuran terapis, termasuk latihan di rumah, dan memahami bahwa mengabaikan anjuran dapat memengaruhi hasil terapi.',
-  '6. Bila ada keluhan atas layanan, saya akan menyampaikannya lebih dulu kepada pihak klinik agar dapat ditangani dengan baik.',
-  '7. Saya mengikuti terapi ini atas kemauan sendiri (atau sebagai wali yang sah dari customer) tanpa paksaan dari pihak mana pun.',
-].join('\n');
+export const FREE_WINDOW_MS = 23.5 * 3_600_000; // sama dengan WA-AMN: margin 30 menit dari batas 24 jam
 
 // eslint-disable-next-line no-control-regex
 const CTRL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
@@ -69,44 +41,7 @@ function rating(v, label, { optional = false } = {}) {
   return n;
 }
 
-// ---------- teks pernyataan ----------
-export function currentConsentText() {
-  let row = db.prepare('SELECT version, body, created_at FROM consent_texts ORDER BY version DESC LIMIT 1').get();
-  if (!row) {
-    db.prepare('INSERT INTO consent_texts (body, created_at) VALUES (?, ?)').run(DEFAULT_CONSENT_TEXT, nowIso());
-    row = db.prepare('SELECT version, body, created_at FROM consent_texts ORDER BY version DESC LIMIT 1').get();
-  }
-  return { version: row.version, body: row.body, created_at: row.created_at };
-}
-
-export function setConsentText(body, actor, ip = '') {
-  const text = cleanText(body);
-  if (text.length < CONSENT_BODY_MIN || text.length > CONSENT_BODY_MAX) {
-    throw new HttpError(400, `Teks pernyataan harus ${CONSENT_BODY_MIN}-${CONSENT_BODY_MAX} karakter`, 'FORM_INVALID');
-  }
-  return tx(() => {
-    const cur = currentConsentText();
-    if (cur.body === text) return { ...cur, changed: false };
-    const info = db.prepare('INSERT INTO consent_texts (body, created_by, created_at) VALUES (?, ?, ?)').run(text, actor?.id ?? null, nowIso());
-    const version = Number(info.lastInsertRowid);
-    logAudit({ actor, action: 'consent.text_update', targetType: 'consent_text', targetId: version, detail: { from: cur.version, to: version }, ip });
-    return { ...currentConsentText(), changed: true };
-  });
-}
-
 // ---------- status untuk jadwal (dipakai schedules.js) ----------
-// Map customer_id -> waktu tanda tangan pernyataan versi terbaru (customer tanpa pernyataan valid tidak ada di map).
-export function consentMap(customerIds) {
-  const ids = [...new Set(customerIds.map(Number))].filter((n) => n > 0);
-  const out = new Map();
-  if (!ids.length) return out;
-  const { version } = currentConsentText();
-  const rows = db.prepare(`SELECT customer_id, MAX(signed_at) AS at FROM consents
-    WHERE version = ? AND customer_id IN (${ids.map(() => '?').join(',')}) GROUP BY customer_id`).all(version, ...ids);
-  for (const r of rows) out.set(r.customer_id, r.at);
-  return out;
-}
-
 // Map schedule_id -> waktu kritik & saran masuk.
 export function feedbackMap(scheduleIds) {
   const ids = [...new Set(scheduleIds.map(Number))].filter((n) => n > 0);
@@ -123,6 +58,8 @@ function scheduleBasics(id) {
   return db.prepare(`SELECT s.id, s.day, s.start_time, s.status, s.user_id, s.customer_id, c.name AS customer_name, c.phone AS customer_phone
     FROM schedules s JOIN customers c ON c.id = s.customer_id WHERE s.id = ?`).get(Number(id));
 }
+const serviceNames = (scheduleId) => db.prepare(`SELECT sv.name FROM schedule_services ss JOIN services sv ON sv.id = ss.service_id
+  WHERE ss.schedule_id = ? ORDER BY sv.position`).all(Number(scheduleId)).map((r) => r.name);
 
 const firstName = (name) => String(name || '').trim().split(/\s+/)[0] || '';
 const longDay = (ymd) => {
@@ -130,37 +67,11 @@ const longDay = (ymd) => {
   return new Intl.DateTimeFormat('id-ID', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(Date.UTC(y, m - 1, d)));
 };
 
-export function formMessage(kind, { name, day, startTime, url }) {
-  const nama = firstName(name) || 'Bapak/Ibu';
-  if (kind === 'consent') {
-    return `Halo ${nama}, sebelum terapi di Acesio pada ${longDay(day)} pukul ${String(startTime).replace(':', '.')} WIB, mohon isi Form Pernyataan berikut (sekitar 2 menit):\n${url}\n\nTerima kasih.`;
-  }
-  return `Halo ${nama}, terima kasih sudah terapi di Acesio. Bantu kami melayani lebih baik dengan mengisi Kritik & Saran berikut (sekitar 1 menit):\n${url}\n\nTerima kasih.`;
-}
-
-// ---------- kirim otomatis lewat WhatsApp ----------
-const TEMPLATE_OF = { consent: 'consentForm', feedback: 'feedbackForm' };
-const tz = () => process.env.APP_TZ || 'Asia/Jakarta';
-// Jam tenang kirim Kritik & Saran (zona APP_TZ): FORM_QUIET_HOURS="21-8" (bawaan), atau "off".
-function quietHours() {
-  const raw = String(process.env.FORM_QUIET_HOURS ?? '21-8').trim().toLowerCase();
-  if (raw === 'off') return null;
-  const m = /^(\d{1,2})-(\d{1,2})$/.exec(raw);
-  const [start, end] = m ? [Number(m[1]), Number(m[2])] : [21, 8];
-  return start <= 23 && end <= 23 && start !== end ? { start, end } : { start: 21, end: 8 };
-}
-
-// Waktu paling awal pesan boleh dikirim (ms): 0 = sekarang, atau awal jam selesai-tenang berikutnya.
-export function notBeforeQuiet(at = Date.now()) {
-  const QUIET = quietHours();
-  if (!QUIET) return 0;
-  const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: tz(), hour: '2-digit', hourCycle: 'h23' }).format(new Date(at)));
-  const quiet = QUIET.start > QUIET.end ? (hour >= QUIET.start || hour < QUIET.end) : (hour >= QUIET.start && hour < QUIET.end);
-  if (!quiet) return 0;
-  const hoursUntil = (QUIET.end - hour + 24) % 24 || 24;
-  const d = new Date(at + hoursUntil * 3_600_000);
-  d.setUTCMinutes(0, 0, 0);
-  return d.getTime();
+/** Contoh teks konfirmasi untuk link manual (teks asli yang dikirim otomatis diatur di Pengaturan WA-AMN). */
+export function formMessage({ name, day, startTime, url }) {
+  const nama = firstName(name) || 'Kak';
+  return `Halo Kak ${nama}, jadwal terapi Kakak sudah dibuat: ${longDay(day)} pukul ${String(startTime).replace(':', '.')} WIB.\n`
+    + `Mohon datang 10 menit lebih awal agar durasi terapi tidak berkurang.\n\nKami juga ingin mendengar kritik & saran Kakak: ${url}\n\nTerima kasih.`;
 }
 
 /** Alamat internet Acesio untuk link (PUBLIC_URL), atau '' bila belum diisi. */
@@ -175,32 +86,32 @@ export function autoSendInfo() {
   return formSendReady();
 }
 
-function insertLink({ s, kind, actor, auto }) {
+function insertLink({ s, actor, auto }) {
   const token = crypto.randomBytes(24).toString('base64url');
   const created = new Date();
-  const expires = new Date(created.getTime() + LINK_DAYS[kind] * 86_400_000);
-  db.prepare("DELETE FROM customer_form_links WHERE schedule_id = ? AND kind = ? AND used_at = ''").run(s.id, kind);
+  const expires = new Date(created.getTime() + LINK_DAYS.feedback * 86_400_000);
+  db.prepare("DELETE FROM customer_form_links WHERE schedule_id = ? AND kind = 'feedback' AND used_at = ''").run(s.id);
   const info = db.prepare(`INSERT INTO customer_form_links (token_hash, kind, schedule_id, customer_id, created_by, created_at, expires_at, auto)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(hashToken(token), kind, s.id, s.customer_id, actor?.id ?? null, created.toISOString(), expires.toISOString(), auto ? 1 : 0);
+    VALUES (?, 'feedback', ?, ?, ?, ?, ?, ?)`).run(hashToken(token), s.id, s.customer_id, actor?.id ?? null, created.toISOString(), expires.toISOString(), auto ? 1 : 0);
   return { id: Number(info.lastInsertRowid), token, expires };
 }
 
-function queueSend({ s, kind, link, url, notBefore = 0 }) {
-  const text = formMessage(kind, { name: s.customer_name, day: s.day, startTime: s.start_time, url });
-  const vars = { nama: firstName(s.customer_name) || 'Bapak/Ibu', tanggal: longDay(s.day), jam: String(s.start_time).replace(':', '.'), link: url };
-  return enqueueFormMessage({ linkId: link.id, customerId: s.customer_id, name: s.customer_name, phone: s.customer_phone, day: s.day, text, template: TEMPLATE_OF[kind], vars, notBefore });
+// Pesan konfirmasi jadwal + link Kritik & Saran. Teks disusun WA-AMN dari Pengaturan (kind scheduleConfirm).
+function queueConfirm({ s, link, url }) {
+  const vars = { nama: firstName(s.customer_name) || '', tanggal: s.day, jam: s.start_time, layanan: serviceNames(s.id).join(', '), link: url };
+  return enqueueFormMessage({ linkId: link.id, customerId: s.customer_id, name: s.customer_name, phone: s.customer_phone, day: s.day, kind: 'scheduleConfirm', vars });
 }
 
-// Membuat link baru untuk satu jadwal. Link lama yang belum dipakai (jenis sama, jadwal sama) dicabut.
-// send = true: link langsung dikirim ke WhatsApp customer lewat WA-AMN (bila integrasi siap).
-// Token mentah hanya dikembalikan di sini dan tidak disimpan.
-export function createFormLink({ scheduleId, kind, actor, ip = '', baseUrl, send = false }) {
-  if (!FORM_KINDS.includes(kind)) throw new HttpError(400, 'Jenis form harus consent atau feedback');
+// Link baru untuk satu jadwal (link lama yang belum dipakai dicabut). send = true: dikirim ulang ke WhatsApp
+// sebagai pesan konfirmasi jadwal (hanya berhasil bila customer masih dalam jendela 24 jam). Token mentah
+// hanya dikembalikan di sini dan tidak disimpan.
+export function createFormLink({ scheduleId, kind = 'feedback', actor, ip = '', baseUrl, send = false }) {
+  if (!FORM_KINDS.includes(kind)) throw new HttpError(400, 'Jenis form harus feedback');
   return tx(() => {
     const s = scheduleBasics(scheduleId);
     if (!s) throw new HttpError(404, 'Jadwal tidak ditemukan');
     if (s.status === 'batal') throw new HttpError(409, 'Jadwal ini sudah dibatalkan', 'SCHEDULE_STATE');
-    if (kind === 'feedback' && db.prepare('SELECT 1 FROM feedback WHERE schedule_id = ?').get(s.id)) {
+    if (db.prepare('SELECT 1 FROM feedback WHERE schedule_id = ?').get(s.id)) {
       throw new HttpError(409, 'Customer sudah mengisi kritik & saran untuk jadwal ini', 'FORM_DONE');
     }
     if (send) {
@@ -208,46 +119,71 @@ export function createFormLink({ scheduleId, kind, actor, ip = '', baseUrl, send
       if (!info.ready) throw new HttpError(409, info.reason, 'SEND_NOT_READY');
     }
     const base = send ? publicUrl() : String(baseUrl || '').replace(/\/+$/, '');
-    const link = insertLink({ s, kind, actor, auto: false });
+    const link = insertLink({ s, actor, auto: false });
     const url = `${base}/f/${link.token}`;
-    if (send) queueSend({ s, kind, link, url });
-    logAudit({ actor, action: 'form.link_create', targetType: 'schedule', targetId: s.id, detail: { kind, send }, ip });
+    if (send) queueConfirm({ s, link, url });
+    logAudit({ actor, action: 'form.link_create', targetType: 'schedule', targetId: s.id, detail: { kind: 'feedback', send }, ip });
     return {
-      kind, url, expires_at: link.expires.toISOString(), sent: send,
+      kind: 'feedback', url, expires_at: link.expires.toISOString(), sent: send,
       phone: s.customer_phone || '',
-      message: formMessage(kind, { name: s.customer_name, day: s.day, startTime: s.start_time, url }),
+      message: formMessage({ name: s.customer_name, day: s.day, startTime: s.start_time, url }),
     };
   });
 }
 
-// Dipanggil DI DALAM transaksi jadwal (dibuat / di-approve). Tidak pernah melempar: gagal mengirim form
-// tidak boleh menggagalkan jadwal. consent: hanya bila customer belum punya pernyataan versi terbaru dan belum
-// ada link pernyataan yang masih berlaku. feedback: sekali per jadwal, ditunda bila jam tenang.
-export function autoSendForm(scheduleId, kind) {
+// Pengajuan WA (Calon Customer) yang dijadwalkan lewat jadwal ini, atau null.
+function candidateFor(s) {
+  return db.prepare(`SELECT id, schedule_id, raw_data FROM incoming_leads
+    WHERE customer_id = ? AND status = 'accepted' AND (schedule_id = ? OR schedule_id IS NULL) ORDER BY id DESC LIMIT 1`).get(s.customer_id, s.id);
+}
+
+/**
+ * Konfirmasi jadwal untuk Calon Customer. Dipanggil DI DALAM transaksi (jadwal dibuat / pengajuan diterima dengan
+ * jadwal). Tidak pernah melempar: gagal mengirim tidak boleh menggagalkan jadwal. Sekali per pengajuan.
+ * Pengajuan yang diterima tanpa jadwal dihubungkan ke jadwal pertama customer itu.
+ * -> { queued } | { skipped: alasan } | null (bukan Calon Customer)
+ */
+export function confirmSchedule(scheduleId) {
   try {
-    if (!autoSendInfo().ready) return null;
     const s = scheduleBasics(scheduleId);
-    if (!s || s.status === 'batal' || !s.customer_phone) return null;
-    const nowIso2 = new Date().toISOString();
-    if (kind === 'consent') {
-      if (consentMap([s.customer_id]).has(s.customer_id)) return null;
-      const pending = db.prepare(`SELECT 1 FROM customer_form_links WHERE customer_id = ? AND kind = 'consent' AND used_at = ''
-        AND expires_at > ? AND send_status IN ('antre', 'terkirim')`).get(s.customer_id, nowIso2);
-      if (pending) return null;
-    } else {
-      if (db.prepare('SELECT 1 FROM feedback WHERE schedule_id = ?').get(s.id)) return null;
-      if (db.prepare("SELECT 1 FROM customer_form_links WHERE schedule_id = ? AND kind = 'feedback' AND send_status != ''").get(s.id)) return null;
-    }
-    const link = insertLink({ s, kind, actor: null, auto: true });
-    const url = `${publicUrl()}/f/${link.token}`;
-    return queueSend({ s, kind, link, url, notBefore: kind === 'feedback' ? notBeforeQuiet() : 0 });
+    if (!s || s.status === 'batal') return null;
+    const lead = candidateFor(s);
+    if (!lead) return null;
+    if (lead.schedule_id == null) db.prepare('UPDATE incoming_leads SET schedule_id = ? WHERE id = ? AND schedule_id IS NULL').run(s.id, lead.id);
+    if (db.prepare("SELECT 1 FROM customer_form_links WHERE schedule_id = ? AND kind = 'feedback' AND (send_status != '' OR used_at != '')").get(s.id)) return { skipped: 'sudah' };
+    if (!s.customer_phone) return { skipped: 'Customer belum punya nomor WhatsApp' };
+    const ready = autoSendInfo();
+    if (!ready.ready) return { skipped: ready.reason };
+    const link = insertLink({ s, actor: null, auto: true });
+    const id = queueConfirm({ s, link, url: `${publicUrl()}/f/${link.token}` });
+    return id ? { queued: true } : { skipped: 'Gagal mengantre pesan' };
   } catch (err) {
-    console.error(`[${new Date().toISOString()}] form: gagal mengantre kirim otomatis`, err);
+    console.error(`[${new Date().toISOString()}] form: gagal mengantre konfirmasi jadwal`, err);
     return null;
   }
 }
 
-// Status link terbaru per jenis untuk satu jadwal (pernyataan: link terbaru customer itu). Untuk detail jadwal.
+/** Data WhatsApp dari pengajuan (raw_data): DP, S&K, dan sisa jendela kirim gratis. */
+export function waInfo(rawJson, at = Date.now()) {
+  let d = {};
+  try { d = JSON.parse(rawJson || '{}') || {}; } catch { d = {}; }
+  const iso = (v) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : '');
+  const last = iso(d.last_customer_at);
+  const freeUntil = last ? new Date(Date.parse(last) + FREE_WINDOW_MS).toISOString() : '';
+  return {
+    booking_id: typeof d.booking_id === 'string' ? d.booking_id.slice(0, 100) : '',
+    dp_paid_at: iso(d.dp_paid_at),
+    terms: d.terms_text ? {
+      version: Number(d.terms_version) || 1, at: iso(d.terms_at),
+      text: String(d.terms_text).slice(0, 1000), summary: String(d.terms_summary || '').slice(0, 500),
+    } : null,
+    last_customer_at: last,
+    free_until: freeUntil,
+    free_left_ms: freeUntil ? Math.max(0, Date.parse(freeUntil) - at) : 0,
+  };
+}
+
+// Status link terbaru untuk satu jadwal (detail jadwal).
 export const SEND_LABEL = { antre: 'Antre kirim', terkirim: 'Terkirim', gagal: 'Gagal kirim', dilewati: 'Tidak dikirim' };
 function linkStatus(row) {
   if (!row) return null;
@@ -261,22 +197,21 @@ function linkStatus(row) {
 }
 
 export function formLinksFor(scheduleId, customerId) {
-  const consent = db.prepare("SELECT * FROM customer_form_links WHERE customer_id = ? AND kind = 'consent' ORDER BY id DESC LIMIT 1").get(Number(customerId));
   const feedback = db.prepare("SELECT * FROM customer_form_links WHERE schedule_id = ? AND kind = 'feedback' ORDER BY id DESC LIMIT 1").get(Number(scheduleId));
-  return { consent: linkStatus(consent), feedback: linkStatus(feedback), auto: autoSendInfo() };
+  const lead = db.prepare("SELECT id FROM incoming_leads WHERE customer_id = ? AND schedule_id = ? AND status = 'accepted' LIMIT 1").get(Number(customerId), Number(scheduleId));
+  return { feedback: linkStatus(feedback), candidate: !!lead, auto: autoSendInfo() };
 }
 
-// Daftar link form (menu Status Form). stage: antre | terkirim | gagal | dibuka | diisi | kedaluwarsa
-export function listFormLinks({ kind, stage, page = 1 } = {}) {
-  const where = [];
+// Daftar pesan konfirmasi + link (menu Status Pesan). stage: antre | terkirim | gagal | dibuka | diisi | kedaluwarsa
+export function listFormLinks({ stage, page = 1 } = {}) {
+  const where = ["l.kind = 'feedback'"];
   const args = [];
   const now = new Date().toISOString();
-  if (kind) { where.push('l.kind = ?'); args.push(kind); }
   if (stage === 'diisi') where.push("l.used_at != ''");
   else if (stage === 'kedaluwarsa') { where.push("l.used_at = '' AND l.expires_at <= ?"); args.push(now); }
   else if (stage === 'dibuka') { where.push("l.used_at = '' AND l.opened_at != '' AND l.expires_at > ?"); args.push(now); }
   else if (stage) { where.push("l.used_at = '' AND l.opened_at = '' AND l.expires_at > ? AND l.send_status = ?"); args.push(now, stage); }
-  const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const w = `WHERE ${where.join(' AND ')}`;
   const total = db.prepare(`SELECT COUNT(*) AS n FROM customer_form_links l ${w}`).get(...args).n;
   const rows = db.prepare(`SELECT l.*, c.name AS customer_name, c.rm_no AS customer_rm, c.phone AS customer_phone, s.day, s.start_time
     FROM customer_form_links l JOIN customers c ON c.id = l.customer_id LEFT JOIN schedules s ON s.id = l.schedule_id
@@ -293,7 +228,7 @@ export function listFormLinks({ kind, stage, page = 1 } = {}) {
 // Link yang masih berlaku. Melempar 404 (tidak ada/dicabut), 410 FORM_USED, 410 FORM_EXPIRED.
 function liveLink(token) {
   if (!TOKEN_RX.test(String(token || ''))) throw new HttpError(404, 'Link tidak ditemukan atau sudah diganti. Minta link baru ke klinik.', 'FORM_NOT_FOUND');
-  const link = db.prepare('SELECT * FROM customer_form_links WHERE token_hash = ?').get(hashToken(token));
+  const link = db.prepare("SELECT * FROM customer_form_links WHERE token_hash = ? AND kind = 'feedback'").get(hashToken(token));
   if (!link) throw new HttpError(404, 'Link tidak ditemukan atau sudah diganti. Minta link baru ke klinik.', 'FORM_NOT_FOUND');
   if (link.used_at) throw new HttpError(410, 'Form ini sudah diisi. Terima kasih.', 'FORM_USED');
   if (Date.parse(link.expires_at) <= Date.now()) throw new HttpError(410, 'Link sudah kedaluwarsa. Minta link baru ke klinik.', 'FORM_EXPIRED');
@@ -306,95 +241,36 @@ function liveLink(token) {
 export function publicForm(token) {
   const { link, s } = liveLink(token);
   if (!link.opened_at) db.prepare('UPDATE customer_form_links SET opened_at = ? WHERE id = ?').run(nowIso(), link.id);
-  const out = {
-    kind: link.kind,
+  return {
+    kind: 'feedback',
     first_name: firstName(s.customer_name),
     day: s.day,
     day_label: longDay(s.day),
     start_time: s.start_time,
     expires_at: link.expires_at,
   };
-  if (link.kind === 'consent') {
-    const t = currentConsentText();
-    out.consent = { version: t.version, body: t.body, health_items: HEALTH_ITEMS };
-  }
-  return out;
 }
 
-function readSignature(v) {
-  const s = String(v || '');
-  const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(s);
-  if (!m || s.length > SIGNATURE_MAX) throw new HttpError(400, 'Tanda tangan belum diisi atau tidak valid', 'FORM_INVALID');
-  const buf = Buffer.from(m[1], 'base64');
-  if (buf.length < 200 || !buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
-    throw new HttpError(400, 'Tanda tangan belum diisi atau tidak valid', 'FORM_INVALID');
-  }
-  return s;
-}
-
-export function submitForm(token, body, { ip = '', userAgent = '' } = {}) {
+export function submitForm(token, body) {
   return tx(() => {
     const { link, s } = liveLink(token);
     const at = nowIso();
-    let result;
-    if (link.kind === 'consent') {
-      const t = currentConsentText();
-      if (Number(body.version) !== t.version) {
-        throw new HttpError(409, 'Teks pernyataan baru saja diperbarui klinik. Muat ulang halaman lalu baca kembali.', 'CONSENT_CHANGED');
-      }
-      if (body.agree !== true) throw new HttpError(400, 'Centang persetujuan terlebih dahulu', 'FORM_INVALID');
-      const signer = cleanText(body.signer_name).replace(/\n/g, ' ');
-      if (signer.length < 2 || signer.length > 100) throw new HttpError(400, 'Isi nama lengkap yang menandatangani (2-100 karakter)', 'FORM_INVALID');
-      const relation = body.signer_relation === 'wali' ? 'wali' : 'sendiri';
-      const picked = new Set(Array.isArray(body.health) ? body.health.map(String) : []);
-      const health = HEALTH_ITEMS.filter((it) => picked.has(it.id)).map((it) => ({ id: it.id, label: it.label }));
-      const note = textField(body.health_note, 'Keterangan kondisi kesehatan', 500);
-      const signature = readSignature(body.signature);
-      const info = db.prepare(`INSERT INTO consents (customer_id, schedule_id, version, body, health, health_note, signer_name, signer_relation, signature, signed_at, ip, user_agent)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-        s.customer_id, s.id, t.version, t.body, JSON.stringify(health), note, signer, relation, signature, at,
-        String(ip).slice(0, 100), String(userAgent).slice(0, 300),
-      );
-      result = { kind: 'consent', id: Number(info.lastInsertRowid) };
-      logAudit({ actor: { id: null, name: 'Customer (form)' }, action: 'consent.sign', targetType: 'customer', targetId: s.customer_id, detail: { schedule_id: s.id, version: t.version, health: health.length }, ip });
-    } else {
-      if (db.prepare('SELECT 1 FROM feedback WHERE schedule_id = ?').get(s.id)) throw new HttpError(410, 'Form ini sudah diisi. Terima kasih.', 'FORM_USED');
-      const r = rating(body.rating, 'Kepuasan keseluruhan');
-      const tr = rating(body.therapist_rating, 'Penilaian terapis', { optional: true });
-      const kritik = textField(body.kritik, 'Kritik');
-      const saran = textField(body.saran, 'Saran');
-      const info = db.prepare(`INSERT INTO feedback (customer_id, schedule_id, user_id, rating, therapist_rating, kritik, saran, contact_ok, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(s.customer_id, s.id, s.user_id, r, tr, kritik, saran, body.contact_ok === true ? 1 : 0, at);
-      result = { kind: 'feedback', id: Number(info.lastInsertRowid) };
-      const low = r <= 2 || (tr != null && tr <= 2);
-      notifyStaff({
-        type: NT.kritik_baru,
-        title: low ? 'Kritik & saran: nilai rendah, segera tindak lanjuti' : 'Kritik & saran baru',
-        body: `${s.customer_name} · kepuasan ${r}/5${kritik ? ' · ada kritik' : ''}`,
-      });
-    }
+    if (db.prepare('SELECT 1 FROM feedback WHERE schedule_id = ?').get(s.id)) throw new HttpError(410, 'Form ini sudah diisi. Terima kasih.', 'FORM_USED');
+    const r = rating(body.rating, 'Kepuasan keseluruhan');
+    const ar = rating(body.admin_rating, 'Pelayanan admin', { optional: true });
+    const kritik = textField(body.kritik, 'Kritik');
+    const saran = textField(body.saran, 'Saran');
+    const info = db.prepare(`INSERT INTO feedback (customer_id, schedule_id, user_id, rating, admin_rating, kritik, saran, contact_ok, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(s.customer_id, s.id, s.user_id, r, ar, kritik, saran, body.contact_ok === true ? 1 : 0, at);
+    const low = r <= 2 || (ar != null && ar <= 2);
+    notifyStaff({
+      type: NT.kritik_baru,
+      title: low ? 'Kritik & saran: nilai rendah, segera tindak lanjuti' : 'Kritik & saran baru',
+      body: `${s.customer_name} · kepuasan ${r}/5${kritik ? ' · ada kritik' : ''}`,
+    });
     db.prepare('UPDATE customer_form_links SET used_at = ? WHERE id = ?').run(at, link.id);
-    return { ok: true, ...result };
+    return { ok: true, kind: 'feedback', id: Number(info.lastInsertRowid) };
   });
-}
-
-// ---------- pernyataan (staf) ----------
-function consentToApi(row, current) {
-  if (!row) return null;
-  let health = [];
-  try { health = JSON.parse(row.health); } catch { /* data rusak: tampil kosong */ }
-  return {
-    id: row.id, customer_id: row.customer_id, schedule_id: row.schedule_id, version: row.version, current: row.version === current,
-    body: row.body, health, health_note: row.health_note, signer_name: row.signer_name, signer_relation: row.signer_relation,
-    signature: row.signature, signed_at: row.signed_at,
-  };
-}
-
-export function latestConsent(customerId) {
-  const c = db.prepare('SELECT id, name, rm_no FROM customers WHERE id = ?').get(Number(customerId));
-  if (!c) throw new HttpError(404, 'Customer tidak ditemukan');
-  const row = db.prepare('SELECT * FROM consents WHERE customer_id = ? ORDER BY signed_at DESC, id DESC LIMIT 1').get(c.id);
-  return { customer: c, consent: consentToApi(row, currentConsentText().version) };
 }
 
 // ---------- kritik & saran (staf) ----------
@@ -407,7 +283,7 @@ const FEEDBACK_SELECT = `SELECT f.*, c.name AS customer_name, c.rm_no AS custome
   LEFT JOIN users hb ON hb.id = f.handled_by`;
 
 const feedbackToApi = (r) => ({
-  id: r.id, created_at: r.created_at, rating: r.rating, therapist_rating: r.therapist_rating,
+  id: r.id, created_at: r.created_at, rating: r.rating, admin_rating: r.admin_rating ?? null, therapist_rating: r.therapist_rating,
   kritik: r.kritik, saran: r.saran, contact_ok: !!r.contact_ok, status: r.status, follow_note: r.follow_note,
   handled_by_name: r.handled_by_name || '', handled_at: r.handled_at,
   customer: { id: r.customer_id, name: r.customer_name, rm_no: r.customer_rm, phone: r.customer_phone },
@@ -419,7 +295,7 @@ export function listFeedback({ status, page = 1, low = false } = {}) {
   const where = [];
   const args = [];
   if (status) { where.push('f.status = ?'); args.push(status); }
-  if (low) where.push('(f.rating <= 2 OR f.therapist_rating <= 2)');
+  if (low) where.push('(f.rating <= 2 OR f.admin_rating <= 2 OR f.therapist_rating <= 2)');
   const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const total = db.prepare(`SELECT COUNT(*) AS n FROM feedback f ${w}`).get(...args).n;
   const rows = db.prepare(`${FEEDBACK_SELECT} ${w} ORDER BY f.id DESC LIMIT ? OFFSET ?`).all(...args, FEEDBACK_PAGE_SIZE, (page - 1) * FEEDBACK_PAGE_SIZE);
