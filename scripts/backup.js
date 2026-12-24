@@ -1,4 +1,5 @@
 // Backup database dengan VACUUM INTO: aman dijalankan saat server hidup (bukan salin berkas mentah).
+// Kop surat yang diunggah (DATA_DIR/letterhead.png|jpg) ikut disalin di samping database: acesio-<waktu>.letterhead.<ext>.
 // Pemakaian: npm run backup [-- --keep 14]
 // Env: DATA_DIR (sama seperti server), BACKUP_DIR (default: <repo>/backups), APP_TZ.
 import fs from 'node:fs';
@@ -74,11 +75,26 @@ try { fs.chmodSync(target, 0o600); } catch { /* izin OS tidak bisa dipersempit; 
 try { fs.chmodSync(backupDir, 0o700); } catch { /* folder sudah ada dengan pemilik lain */ }
 
 console.log(`Backup dibuat: ${target} (${fmtSize(fs.statSync(target).size)})`);
+
+// Kop surat (Surat Persetujuan S&K): hanya bila supervisor mengunggah kop sendiri; kop bawaan ada di repo.
+for (const ext of ['png', 'jpg']) {
+  const src = path.join(dataDir, `letterhead.${ext}`);
+  if (!fs.existsSync(src)) continue;
+  const dst = target.replace(/\.db$/, `.letterhead.${ext}`);
+  try {
+    fs.copyFileSync(src, dst);
+    try { fs.chmodSync(dst, 0o600); } catch { /* lihat di atas */ }
+    console.log(`Kop surat ikut dibackup: ${dst}`);
+  } catch (err) { console.error(`Peringatan: kop surat tidak ikut dibackup (${err.message})`); }
+}
 console.log('Berkas ini berisi data klinis, termasuk SOAP. Jangan disalin ke tempat yang bisa dibaca orang lain.');
 
 // Urut tanpa ekstensi: "…-2100" harus lebih lama dari "…-2100-20" (karakter "-" mengurut sebelum ".").
 const key = (f) => f.replace(/\.db$/, '');
 const all = fs.readdirSync(backupDir).filter((f) => PATTERN.test(f)).sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
 const old = all.slice(0, Math.max(0, all.length - keep));
-for (const f of old) fs.rmSync(path.join(backupDir, f), { force: true });
+for (const f of old) {
+  fs.rmSync(path.join(backupDir, f), { force: true });
+  for (const ext of ['png', 'jpg']) fs.rmSync(path.join(backupDir, f.replace(/\.db$/, `.letterhead.${ext}`)), { force: true }); // kop surat pasangannya
+}
 if (old.length) console.log(`Backup lama dihapus: ${old.length} berkas (menyimpan ${keep} terbaru)`);

@@ -26,20 +26,8 @@ Tidak ada webhook tanpa tanda tangan. `POST /api/webhook` membalas 404.
 | GET | `/api/bot/services` | Layanan aktif, tanpa komisi |
 | GET | `/api/bot/customers?rm=` atau `?phone=` atau `?q=` | Cari customer. Nomor dinormalisasi ke `62…` |
 | GET | `/api/bot/customers/:id/history` | Riwayat layanan. Tanpa SOAP |
-| POST | `/api/bot/records` | Catat layanan atas nama `username` terapis |
 
-Body catat:
-
-```json
-{"username":"budi","customer_rm":"RM-001","service_ids":[1],"request_id":"wa-msg-8f31c2a9","schedule_id":12}
-```
-
-- `request_id` atau header `Idempotency-Key` wajib, 8–100 karakter. Pengiriman ulang mengembalikan hasil pertama dan header `Idempotent-Replay: true`.
-- ID yang sama dengan isi berbeda: 409 `IDEMPOTENCY_CONFLICT`.
-- `schedule_id` mengikat pesan ke satu jadwal, jadi bot dan approve tugas hanya satu komisi.
-- Customer yang belum ada: 404. Bot tidak membuat customer.
-- `service_ids` wajib. Data diperiksa sebelum disimpan; kegagalan di tengah tidak meninggalkan komisi separuh.
-- Timeout klien tidak membuat baris ganda bila `request_id` yang sama dipakai lagi.
+Bot tidak bisa mencatat layanan atau komisi (rute `POST /api/bot/records` sudah dihapus). Layanan dan komisi hanya tercatat lewat jadwal.
 
 ## WhatsApp keluar
 

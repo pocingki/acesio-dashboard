@@ -13,14 +13,14 @@ import { integrationItem } from './integration.js';
 import { groupRecords, customerGroups } from './groups.js';
 import { scheduleView } from './schedules.js';
 import { notificationBell } from './notify.js';
-import { feedbackView, formStatusView } from './customer-forms.js';
+import { letterheadView } from './letterhead.js';
 
 const isAbort = (e) => e?.name === 'AbortError';
 const ATT_PAGE_SIZE = 50;
 
 export function renderStaffApp(root, user, { onLogout }) {
   const sv = user.role === 'supervisor';
-  const tabs = [{ id: 'report', label: 'Laporan' }, { id: 'customers', label: 'Customer' }, { id: 'schedule', label: 'Jadwal' }, { id: 'form-status', label: 'Status Pesan' }, { id: 'feedback', label: 'Kritik & Saran' }];
+  const tabs = [{ id: 'report', label: 'Laporan' }, { id: 'customers', label: 'Customer' }, { id: 'schedule', label: 'Jadwal' }];
   if (sv) {
     tabs.push({
       label: 'Pengaturan',
@@ -28,13 +28,14 @@ export function renderStaffApp(root, user, { onLogout }) {
         { id: 'services', label: 'Pengaturan Layanan', desc: 'Nama, foto, dan komisi layanan' },
         { id: 'accounts', label: 'Akun User', desc: 'Pengguna dan hak akses' },
         integrationItem(),
+        { id: 'letterhead', label: 'Kop Surat', desc: 'Kop untuk Surat Persetujuan S&K (PDF)' },
         { id: 'audit', label: 'Log Audit', desc: 'Riwayat aktivitas pengguna' },
       ],
     });
   }
   let shell;
   const bell = notificationBell({
-    goTo: (tab, params) => (tab === 'customers' || tab === 'feedback' ? shell.select(tab) : shell.select('schedule', { day: params?.day, status: 'menunggu' })),
+    goTo: (tab, params) => (tab === 'customers' ? shell.select(tab) : shell.select('schedule', { day: params?.day, status: 'menunggu' })),
   });
   shell = createShell({
     user, onLogout, tabs, actions: [bell],
@@ -45,10 +46,9 @@ export function renderStaffApp(root, user, { onLogout }) {
       if (id === 'report') reportView(main, user, c);
       else if (id === 'customers') customersView(main, user, c);
       else if (id === 'schedule') scheduleView(main, user, c);
-      else if (id === 'feedback') feedbackView(main, c);
-      else if (id === 'form-status') formStatusView(main, c);
       else if (id === 'services') settingsView(main, c);
       else if (id === 'audit' && sv) auditView(main, c);
+      else if (id === 'letterhead' && sv) letterheadView(main, c);
       else if (id === 'accounts' && sv) accountsView(main, user, c);
     },
   });
@@ -561,7 +561,7 @@ function openServiceEditor(s, onSaved) {
   });
   removeBtn.addEventListener('click', () => { photo = null; paint(); });
   const save = h('button', { class: 'btn btn--primary', type: 'submit' }, creating ? 'Tambah' : 'Simpan');
-  const del = creating ? null : h('button', { class: 'btn btn--danger', type: 'button', style: 'margin-right:auto' }, 'Hapus layanan');
+  const del = creating ? null : h('button', { class: 'btn btn--danger btn--push-left', type: 'button' }, 'Hapus layanan');
   const form = h('form', null,
     field('Nama layanan', name),
     h('div', { class: 'field' }, h('span', { class: 'label' }, 'Foto kotak'),

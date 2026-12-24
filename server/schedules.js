@@ -6,7 +6,7 @@ import { createNotification, NOTIFICATION_TYPES as NT } from './notifications.js
 import { resolveCustomer, ints } from './routes/helpers.js';
 import { createRecords } from './records.js';
 import { requestFingerprint, withIdempotency } from './idempotency.js';
-import { feedbackMap, confirmSchedule, formLinksFor } from './customer-forms.js';
+import { confirmSchedule, formLinksFor } from './customer-forms.js';
 
 // Logika bisnis jadwal (tanpa HTTP). Dipakai rute staff (Fase 3) dan alur user (Fase 4).
 // Isi catatan (note) dan SOAP tidak pernah masuk log audit.
@@ -118,9 +118,8 @@ function servicesOf(ids) {
 }
 
 // row = baris dari SCHEDULE_SELECT. services boleh diberikan (hasil servicesOf) agar daftar tidak N+1.
-export function toApi(row, { detail = false, staff = false, services, feedbacks } = {}) {
+export function toApi(row, { detail = false, staff = false, services } = {}) {
   const svc = services ?? servicesOf([row.id]).get(row.id);
-  const feedbackAt = (feedbacks ?? feedbackMap([row.id])).get(row.id) || '';
   const hasSoap = !!(row.soap_s || row.soap_o || row.soap_a || row.soap_p);
   const out = {
     id: row.id,
@@ -144,19 +143,16 @@ export function toApi(row, { detail = false, staff = false, services, feedbacks 
     approved_at: row.approved_at || '',
     approved_by_name: row.approved_by_name || '',
     services: svc,
-    // Kritik & saran per jadwal (link dikirim bersama konfirmasi jadwal untuk Calon Customer).
-    feedback: { done: !!feedbackAt, at: feedbackAt },
   };
   if (detail) out.soap = hasSoap ? { s: row.soap_s, o: row.soap_o, a: row.soap_a, p: row.soap_p } : null;
   if (staff) out.created_by_name = row.created_by_name || '';
-  if (staff && detail) out.forms = formLinksFor(row.id, row.customer_id); // status kirim/buka/isi konfirmasi + link
+  if (staff && detail) out.forms = formLinksFor(row.id, row.customer_id); // status kirim konfirmasi jadwal
   return out;
 }
 
 export function toApiList(rows, opts = {}) {
   const map = servicesOf(rows.map((r) => r.id));
-  const feedbacks = feedbackMap(rows.map((r) => r.id));
-  return rows.map((r) => toApi(r, { ...opts, services: map.get(r.id), feedbacks }));
+  return rows.map((r) => toApi(r, { ...opts, services: map.get(r.id) }));
 }
 
 export const notifBody = (customerName, day, startTime) => `${customerName} · ${day} ${startTime}`;
@@ -231,7 +227,7 @@ export function createSchedule(body, actor, ip = '') {
     setServices(id, serviceIds);
     audit(actor, ip, 'schedule.create', id, { user_id: worker.id, customer_id: customer.id, day, start_time: start, services: serviceIds.length });
     createNotification({ userId: worker.id, type: NT.tugas_baru, scheduleId: id, body: notifBody(customer.name, day, start) });
-    confirmSchedule(id); // Calon Customer dari WhatsApp: pesan konfirmasi jadwal + link Kritik & Saran (sekali per pengajuan)
+    confirmSchedule(id); // Calon Customer dari WhatsApp: pesan konfirmasi jadwal (sekali per pengajuan)
     return getSchedule(id);
   });
 }
@@ -420,25 +416,9 @@ function claimScheduleRecords(row, source) {
   return { ...claimed.body, customer, replayed: claimed.replayed };
 }
 
-// Bot mengaitkan aktivitas ke jadwal yang sama. Tanpa schedule_id, bot tetap aktivitas terpisah.
-export function recordLinkedSchedule({ userId, scheduleId, customerId, serviceIds }) {
-  const row = getScheduleRow(scheduleId);
-  if (!row || row.user_id !== Number(userId)) throw new HttpError(404, 'Jadwal tidak ditemukan');
-  if (row.status === 'batal') throw new HttpError(409, 'Jadwal ini sudah dibatalkan', 'SCHEDULE_STATE');
-  if (Number(customerId) !== row.customer_id) throw new HttpError(400, 'Customer tidak sama dengan jadwal');
-  const expected = [...scheduleServiceIds(row.id)].sort((a, b) => a - b);
-  const got = [...serviceIds].sort((a, b) => a - b);
-  if (got.length !== expected.length || got.some((n, i) => n !== expected[i])) {
-    throw new HttpError(400, 'Layanan tidak sama dengan jadwal');
-  }
-  const existing = db.prepare('SELECT 1 FROM idempotency_keys WHERE user_id = ? AND key = ?').get(row.user_id, scheduleClaimKey(row.id));
-  if (!existing && row.day !== ymd()) throw new HttpError(409, 'Jadwal hanya bisa dicatat pada tanggalnya', 'SCHEDULE_NOT_TODAY');
-  return claimScheduleRecords(row, 'bot');
-}
-
 // Mencatat layanan (komisi dari pengaturan user) dan menandai jadwal Selesai. Dipakai approve dan alur lama.
 // soap (opsional): bila diberikan, ditulis bersama; bila tidak, SOAP yang sudah tersimpan dipakai apa adanya.
-// Bila bot sudah mencatat jadwal ini, komisi tidak dibuat lagi; status tetap menjadi Selesai.
+// Approve ulang untuk jadwal yang sama tidak membuat komisi lagi (kunci idempotensi per jadwal); status tetap Selesai.
 function finishSchedule(row, { approvedBy = null, soap = null } = {}) {
   const { count, batch, customer } = claimScheduleRecords(row, 'web');
   const stamp = now().toISOString();

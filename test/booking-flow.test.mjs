@@ -8,7 +8,9 @@ let srv; let sv; let key; let worker; let svc;
 const bot = (url, opt = {}) => srv.call(url, { ...opt, headers: { 'x-api-key': key } });
 const staff = (url, body, method = 'POST') => srv.call(url, { method, body: body || {}, cookie: sv.cookie });
 const get = (url) => srv.call(url, { cookie: sv.cookie });
-const lead = (id, name, phone, data) => bot('/api/bot/incoming-leads', { method: 'POST', body: { name, phone, wa_lead_id: id, data } });
+// Booking dari WhatsApp selalu membawa persetujuan S&K (wajib untuk membuat jadwal).
+const TERMS = { terms_version: 1, terms_at: '2026-01-01T03:00:00.000Z', terms_text: 'DP tidak dapat dikembalikan.' };
+const lead = (id, name, phone, data) => bot('/api/bot/incoming-leads', { method: 'POST', body: { name, phone, wa_lead_id: id, data: { ...TERMS, ...data } } });
 const pending = async () => (await get('/api/staff/incoming-leads')).json.leads;
 
 before(async () => {

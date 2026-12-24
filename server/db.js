@@ -312,6 +312,11 @@ CREATE TABLE IF NOT EXISTS incoming_leads (
 CREATE INDEX IF NOT EXISTS idx_incoming_leads_status ON incoming_leads(status);
 `);
 
+// SOP jadwal setelah DP: waktu staf diberi peringatan "jadwal belum dibuat" (sekali per pengajuan). Aman diulang.
+if (!db.prepare("SELECT 1 FROM pragma_table_info('incoming_leads') WHERE name = 'late_notified_at'").get()) {
+  db.exec("ALTER TABLE incoming_leads ADD COLUMN late_notified_at TEXT NOT NULL DEFAULT ''");
+}
+
 // Jadwal yang dibuat saat staf menerima pengajuan WhatsApp (ditampilkan ke WA-AMN). Aman diulang.
 if (!db.prepare("SELECT 1 FROM pragma_table_info('incoming_leads') WHERE name = 'schedule_id'").get()) {
   db.exec('ALTER TABLE incoming_leads ADD COLUMN schedule_id INTEGER');
@@ -325,11 +330,8 @@ for (const [col, ddl] of [['flow', 'INTEGER NOT NULL DEFAULT 0'], ['due_at', "TE
   if (!db.prepare("SELECT 1 FROM pragma_table_info('schedules') WHERE name = ?").get(col)) db.exec(`ALTER TABLE schedules ADD COLUMN ${col} ${ddl}`);
 }
 
-// Form untuk customer: Form Pernyataan (persetujuan sebelum terapi) dan Kritik & Saran (setelah terapi).
-// Customer mengisi lewat link unik (/f/<token>) tanpa login; yang disimpan hanya hash token.
-// consent_texts: setiap perubahan teks pernyataan oleh supervisor = versi baru (versi lama tetap untuk bukti).
-// consents: isi pernyataan yang ditandatangani, termasuk salinan teks saat itu (tidak pernah diubah setelah masuk).
-// Selalu IF NOT EXISTS dan tidak mengubah nomor versi skema.
+// Status pesan konfirmasi jadwal ke Calon Customer (WA-AMN). Baris memakai kind 'feedback' (nama lama).
+// token_hash hanya pengenal acak (tidak ada link/halaman form lagi).
 db.exec(`
 CREATE TABLE IF NOT EXISTS customer_form_links (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -343,49 +345,55 @@ CREATE TABLE IF NOT EXISTS customer_form_links (
   used_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_form_links_schedule ON customer_form_links(schedule_id, kind);
+`);
 
-CREATE TABLE IF NOT EXISTS consent_texts (
-  version INTEGER PRIMARY KEY AUTOINCREMENT,
-  body TEXT NOT NULL,
-  created_by INTEGER REFERENCES users(id),
-  created_at TEXT NOT NULL
-);
+// Penilaian (Kritik & Saran) kini hanya di WA-AMN; Form Pernyataan tanda tangan sudah diganti S&K WhatsApp.
+// Tabel lama dan datanya dihapus (aman diulang).
+db.exec(`
+DROP TABLE IF EXISTS feedback;
+DROP TABLE IF EXISTS consents;
+DROP TABLE IF EXISTS consent_texts;
+DELETE FROM customer_form_links WHERE kind = 'consent';
+DELETE FROM notifications WHERE type = 'kritik_baru';
+`);
 
-CREATE TABLE IF NOT EXISTS consents (
+// Bukti persetujuan S&K per booking WhatsApp (dasar Surat Persetujuan S&K / PDF di rincian customer).
+// Diisi saat pengajuan masuk dari WA-AMN; customer_id diisi sekali saat pengajuan diterima.
+// Isi bukti tidak bisa diubah dan baris tidak bisa dihapus (dijaga trigger), dan doc_hash = SHA-256 isi bukti.
+db.exec(`
+CREATE TABLE IF NOT EXISTS terms_consents (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  customer_id INTEGER NOT NULL REFERENCES customers(id),
-  schedule_id INTEGER REFERENCES schedules(id) ON DELETE SET NULL,
-  version INTEGER NOT NULL,
-  body TEXT NOT NULL,
-  health TEXT NOT NULL DEFAULT '[]',
-  health_note TEXT NOT NULL DEFAULT '',
-  signer_name TEXT NOT NULL,
-  signer_relation TEXT NOT NULL DEFAULT 'sendiri' CHECK (signer_relation IN ('sendiri','wali')),
-  signature TEXT NOT NULL,
-  signed_at TEXT NOT NULL,
-  ip TEXT NOT NULL DEFAULT '',
-  user_agent TEXT NOT NULL DEFAULT ''
+  incoming_lead_id INTEGER NOT NULL UNIQUE,
+  customer_id INTEGER,
+  booking_id TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL,
+  phone TEXT NOT NULL DEFAULT '',
+  identity TEXT NOT NULL DEFAULT '{}',
+  booking TEXT NOT NULL DEFAULT '{}',
+  terms_version INTEGER NOT NULL,
+  terms_text TEXT NOT NULL,
+  terms_summary TEXT NOT NULL DEFAULT '',
+  agreed_at TEXT NOT NULL,
+  via TEXT NOT NULL DEFAULT '',
+  answer TEXT NOT NULL DEFAULT '',
+  wa_message_id TEXT NOT NULL DEFAULT '',
+  dp_paid_at TEXT NOT NULL DEFAULT '',
+  received_at TEXT NOT NULL,
+  doc_no TEXT NOT NULL UNIQUE,
+  doc_hash TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_consents_customer ON consents(customer_id, version);
-
-CREATE TABLE IF NOT EXISTS feedback (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  customer_id INTEGER NOT NULL REFERENCES customers(id),
-  schedule_id INTEGER REFERENCES schedules(id) ON DELETE SET NULL,
-  user_id INTEGER REFERENCES users(id),
-  rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
-  therapist_rating INTEGER CHECK (therapist_rating IS NULL OR therapist_rating BETWEEN 1 AND 5),
-  kritik TEXT NOT NULL DEFAULT '',
-  saran TEXT NOT NULL DEFAULT '',
-  contact_ok INTEGER NOT NULL DEFAULT 0,
-  status TEXT NOT NULL DEFAULT 'baru' CHECK (status IN ('baru','ditindaklanjuti','selesai')),
-  follow_note TEXT NOT NULL DEFAULT '',
-  handled_by INTEGER REFERENCES users(id),
-  handled_at TEXT NOT NULL DEFAULT '',
-  created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_feedback_status ON feedback(status, id);
-CREATE INDEX IF NOT EXISTS idx_feedback_schedule ON feedback(schedule_id);
+CREATE INDEX IF NOT EXISTS idx_terms_consents_customer ON terms_consents(customer_id, id);
+CREATE TRIGGER IF NOT EXISTS terms_consents_no_delete BEFORE DELETE ON terms_consents
+BEGIN SELECT RAISE(ABORT, 'Bukti persetujuan S&K tidak boleh dihapus'); END;
+CREATE TRIGGER IF NOT EXISTS terms_consents_no_edit BEFORE UPDATE ON terms_consents
+WHEN NEW.incoming_lead_id IS NOT OLD.incoming_lead_id OR NEW.booking_id IS NOT OLD.booking_id OR NEW.name IS NOT OLD.name
+  OR NEW.phone IS NOT OLD.phone OR NEW.identity IS NOT OLD.identity OR NEW.booking IS NOT OLD.booking
+  OR NEW.terms_version IS NOT OLD.terms_version OR NEW.terms_text IS NOT OLD.terms_text OR NEW.terms_summary IS NOT OLD.terms_summary
+  OR NEW.agreed_at IS NOT OLD.agreed_at OR NEW.via IS NOT OLD.via OR NEW.answer IS NOT OLD.answer
+  OR NEW.wa_message_id IS NOT OLD.wa_message_id OR NEW.dp_paid_at IS NOT OLD.dp_paid_at OR NEW.received_at IS NOT OLD.received_at
+  OR NEW.doc_no IS NOT OLD.doc_no OR NEW.doc_hash IS NOT OLD.doc_hash
+  OR (OLD.customer_id IS NOT NULL AND NEW.customer_id IS NOT OLD.customer_id)
+BEGIN SELECT RAISE(ABORT, 'Bukti persetujuan S&K tidak boleh diubah'); END;
 `);
 
 // Pengiriman otomatis link form lewat WhatsApp (WA-AMN): antrean memakai integration_outbox (kind = 'form'),
@@ -396,13 +404,6 @@ for (const [col, ddl] of [['kind', "TEXT NOT NULL DEFAULT 'visit'"], ['link_id',
 for (const [col, ddl] of [['send_status', "TEXT NOT NULL DEFAULT ''"], ['send_via', "TEXT NOT NULL DEFAULT ''"], ['send_error', "TEXT NOT NULL DEFAULT ''"],
   ['sent_at', "TEXT NOT NULL DEFAULT ''"], ['opened_at', "TEXT NOT NULL DEFAULT ''"], ['outbox_id', 'INTEGER'], ['auto', 'INTEGER NOT NULL DEFAULT 0']]) {
   if (!db.prepare("SELECT 1 FROM pragma_table_info('customer_form_links') WHERE name = ?").get(col)) db.exec(`ALTER TABLE customer_form_links ADD COLUMN ${col} ${ddl}`);
-}
-
-// Kritik & Saran dikirim bersama konfirmasi jadwal (sebelum terapi): nilai kedua = pelayanan admin/booking.
-// Kolom therapist_rating tetap untuk data lama. Tabel pernyataan (consent_texts, consents) dibiarkan apa adanya
-// sebagai arsip; fiturnya sudah diganti S&K di WhatsApp.
-if (!db.prepare("SELECT 1 FROM pragma_table_info('feedback') WHERE name = 'admin_rating'").get()) {
-  db.exec('ALTER TABLE feedback ADD COLUMN admin_rating INTEGER CHECK (admin_rating IS NULL OR admin_rating BETWEEN 1 AND 5)');
 }
 
 // Layanan: database baru diisi 29 kotak awal (SERVICE_COUNT). Setelah itu supervisor bebas menambah, mengubah,

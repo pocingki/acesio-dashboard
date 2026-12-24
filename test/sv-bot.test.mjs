@@ -277,51 +277,6 @@ test('key bot benar bekerja; key kosong, kepanjangan, atau awalan key ditolak 40
 
 // ---------- bot: idempotensi ----------
 
-test('request_id / Idempotency-Key sama dua kali -> satu record, respons sama, header replay', async () => {
-  const ip = '10.2.2.2';
-  const headers = { 'X-API-Key': BOT_KEY };
-  await insertUser('petugas-bot');
-  const cust = insertCustomer('RM-BOT1', 'Customer Bot');
-  const post = (extra = {}, h = {}) => call('POST', '/api/bot/records', { ip, headers: { ...headers, ...h }, body: { username: 'petugas-bot', customer_rm: 'RM-BOT1', service_ids: [1, 2], ...extra } });
-
-  const first = await post({ request_id: 'req-abc-12345' });
-  assert.equal(first.status, 200);
-  assert.equal(first.body.count, 2);
-  assert.equal(first.body.record_ids.length, 2);
-  assert.equal(first.res.headers['Idempotent-Replay'], undefined);
-  const second = await post({ request_id: 'req-abc-12345' });
-  assert.deepEqual(second.body, JSON.parse(JSON.stringify(first.body))); // replay = body yang tersimpan sebagai JSON
-  assert.equal(second.res.headers['Idempotent-Replay'], 'true');
-  assert.equal(countRecords(cust), 2, 'permintaan ulang tidak boleh membuat data baru');
-  const clash = await post({ request_id: 'req-abc-12345', service_ids: [3] });
-  assert.equal(clash.status, 409);
-  assert.equal(countRecords(cust), 2, 'ID sama dengan isi berbeda tidak boleh mencatat layanan baru');
-  const dbIds = db.prepare('SELECT id FROM records WHERE customer_id = ? ORDER BY id').all(cust).map((r) => r.id);
-  assert.deepEqual([...first.body.record_ids].sort((a, b) => a - b), dbIds);
-
-  // key berbeda = permintaan baru
-  await post({ request_id: 'req-abc-99999' });
-  assert.equal(countRecords(cust), 4);
-
-  // lewat header Idempotency-Key
-  await post({}, { 'Idempotency-Key': 'hdr-key-12345' });
-  const replay = await post({}, { 'Idempotency-Key': 'hdr-key-12345' });
-  assert.equal(replay.res.headers['Idempotent-Replay'], 'true');
-  assert.equal(countRecords(cust), 6);
-
-  // tanpa request_id: ditolak, tidak ada baris baru
-  assert.equal((await post()).status, 400);
-  assert.equal((await post()).status, 400);
-  assert.equal(countRecords(cust), 6);
-
-  // key rusak / bentrok
-  assert.equal((await post({ request_id: 'pendek' })).status, 400);
-  assert.equal((await post({ request_id: 'spasi tidak boleh' })).status, 400);
-  assert.equal((await post({ request_id: 123456789 })).status, 400);
-  assert.equal((await post({ request_id: 'req-abc-11111' }, { 'Idempotency-Key': 'req-abc-22222' })).status, 400);
-  assert.equal(countRecords(cust), 6);
-});
-
 // ---------- seed ----------
 
 function runSeed(dir, { args = [], env = {}, input = '' } = {}) {

@@ -1,6 +1,6 @@
 import { api, downloadFile } from './api.js';
 import {
-  h, icon, toast, fmtDate, fmtPhone, fmtNum, fmtBirth, GENDER_LABEL, openModal, emptyState, field, debounce, confirmDialog, todayInTz,
+  h, icon, toast, fmtDate, fmtDay, fmtPhone, fmtNum, fmtBirth, GENDER_LABEL, openModal, emptyState, field, debounce, confirmDialog, todayInTz,
 } from './ui.js';
 
 const HEADERS = ['No', 'No RM', 'Reimburse', 'Nama', 'Jenis Kelamin', 'Tgl Lahir', 'No WA', 'Pekerjaan', 'Domisili', 'Bulan', 'Referensi', 'SOAP', 'Catatan'];
@@ -111,9 +111,34 @@ function waLines(wa) {
   const free = freeWindowText(wa);
   return [
     wa.dp_paid_at ? h('small', null, h('span', { class: 'pill pill--ok' }, 'DP lunas'), ` ${fmtDate(wa.dp_paid_at)}`) : null,
-    wa.terms ? h('small', { title: wa.terms.text }, `S&K v${wa.terms.version} disetujui${wa.terms.at ? ` ${fmtDate(wa.terms.at)}` : ''}`) : null,
+    wa.schedule_late_ms > 0 ? h('small', { role: 'alert' }, h('span', { class: 'pill pill--late' }, 'Jadwal terlambat'),
+      ` DP sudah dibayar ${Math.max(1, Math.floor(wa.schedule_late_ms / 3_600_000))} jam lalu, segera buat jadwal (SOP: jadwal keluar setelah DP)`) : null,
+    wa.consent
+      ? h('small', { class: 'cust-act' }, h('span', { class: 'pill pill--ok' }, 'S&K disetujui'), wa.terms?.at ? ` ${fmtDate(wa.terms.at)} ` : ' ',
+        consentButton(wa.consent))
+      : h('small', null, h('span', { class: 'pill pill--late' }, 'S&K belum disetujui'), ' jadwal belum bisa dibuat'),
     h('small', null, h('span', { class: `pill${free.tone ? ` pill--${free.tone}` : ''}` }, free.text)),
   ];
+}
+
+// Tombol unduh Surat Persetujuan S&K (PDF). c = { id, doc_no }.
+export function consentButton(c, label = 'Unduh PDF') {
+  return downloadButton(label, () => ({ url: `/api/staff/consents/${c.id}/pdf`, filename: `Persetujuan-SK-${String(c.doc_no || c.id).replace(/\//g, '-')}.pdf` }));
+}
+
+// Bagian "Persetujuan S&K" di rincian customer: satu surat per booking WhatsApp.
+function consentsSection(list) {
+  return h('section', { class: 'cf-panel', 'aria-label': 'Persetujuan S&K' },
+    h('h3', { class: 'sch-sub' }, 'Persetujuan S&K'),
+    list.length
+      ? list.map((c) => h('div', { class: 'cf-panel__item' }, h('div', { class: 'cf-panel__row' },
+        h('div', null,
+          h('b', null, `Surat ${c.doc_no}`),
+          h('div', { class: 'muted' }, [`S&K disetujui ${fmtDate(c.agreed_at)}`, c.booking?.day ? `booking ${fmtDay(c.booking.day)}${c.booking.time ? ` ${c.booking.time}` : ''}` : null, c.booking?.services || null].filter(Boolean).join(' · ')),
+          h('small', { class: 'muted' }, `Kode keaslian ${c.auth_code}`),
+          c.valid ? null : h('p', { class: 'intg-err' }, 'Isi bukti tidak cocok dengan kode keaslian (data diubah di luar sistem).')),
+        consentButton(c))))
+      : h('p', { class: 'hint' }, 'Belum ada persetujuan S&K. Surat persetujuan dibuat otomatis untuk customer yang booking lewat WhatsApp.'));
 }
 
 // Isi permintaan Terima dari isian dialog. Kolom jadwal diisi semua atau tidak sama sekali.
@@ -128,7 +153,7 @@ export function acceptPayload({ user_id, day, start_time, service_ids }, withSch
 
 export function bookingText(b) {
   if (!b || (!b.day && !b.time && !(b.service_names || []).length)) return 'Belum ada data booking dari WhatsApp';
-  return ['Booking', b.day ? fmtDate(b.day) : null, b.time || null, (b.service_names || []).join(', ') || null].filter(Boolean).join(' · ');
+  return ['Booking', b.day ? fmtDay(b.day) : null, b.time || null, (b.service_names || []).join(', ') || null].filter(Boolean).join(' · ');
 }
 
 // Dialog Terima: admin memilih petugas, dan bisa mengoreksi layanan/tanggal/jam sebelum jadwal masuk kalender.
@@ -170,7 +195,7 @@ function acceptDialog(lead, onDone) {
   const content = h('div', { class: 'stack' },
     h('p', null, h('b', null, lead.name), h('br'), h('small', { class: 'muted' }, bookingText(b))),
     lead.wa ? h('div', { class: 'stack' }, ...waLines(lead.wa)) : null,
-    lead.wa?.dp_paid_at ? h('p', { class: 'hint' }, 'Setelah "Terima dan buat jadwal", customer otomatis menerima pesan bahwa jadwal sudah dibuat (tanpa nama terapis), pengingat agar tidak telat, dan diminta memberi nilai 1–5 serta kritik & saran lewat chat.') : null,
+    lead.wa?.dp_paid_at ? h('p', { class: 'hint' }, 'Setelah "Terima dan buat jadwal", customer otomatis menerima pesan bahwa jadwal sudah dibuat (tanpa nama terapis) dan pengingat agar tidak telat.') : null,
     field('Petugas', worker), field('Tanggal', day), field('Jam mulai', start),
     h('div', { class: 'field' }, h('label', null, 'Layanan'), grid),
     msg,
@@ -212,7 +237,7 @@ function leadsPanel(onAccepted) {
           h('small', { class: 'muted' }, [l.phone ? fmtPhone(l.phone) : 'Tanpa nomor', l.platform, fmtDate(l.created_at)].filter(Boolean).join(' · ')),
           h('small', null, bookingText(l.booking)),
           ...waLines(l.wa),
-          l.note ? h('small', null, l.note) : null),
+          l.wa_note || l.note ? h('small', { class: 'lead-note' }, l.wa_note || l.note) : null),
         h('div', { class: 'leads__act' },
           h('button', { class: 'btn btn--primary btn--sm', type: 'button', onclick: () => acceptDialog(l, () => { load(); onAccepted(); }) }, l.wa?.dp_paid_at ? 'Jadwalkan' : 'Terima'),
           h('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: () => act(l, 'reject') }, 'Tolak')))));
@@ -276,6 +301,7 @@ export function customersView(main, user, ctx = NO_CTX) {
             h('td', { class: 'cell-note', 'data-label': 'Catatan' }, dash(c.note)),
             h('td', { 'data-label': 'Riwayat' }, h('div', { class: 'cust-act' },
               h('button', { class: 'link nowrap', type: 'button', onclick: () => openVisits(c, ctx) }, c.visits ? `${fmtNum(c.visits)}× terapi` : 'Belum ada'),
+              h('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: () => openVisits(c, ctx) }, 'Rincian'),
               h('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: () => openCustomerForm(c, load) }, 'Ubah'))))))), 'Tabel data customer', 'table-wrap--customers')
         : h('div', { class: 'table-wrap' }, emptyState(
           searching ? 'Customer tidak ditemukan' : 'Data customer masih kosong',
@@ -314,12 +340,17 @@ export function customersView(main, user, ctx = NO_CTX) {
 async function openVisits(c, ctx = NO_CTX) {
   const gate = createGate(ctx);
   const content = h('div', null, h('p', { class: 'muted' }, 'Memuat…'));
-  openModal({ title: c.name, content, onClose: () => gate.cancel() });
+  openModal({ title: `Rincian customer: ${c.name}`, content, onClose: () => gate.cancel() });
   const req = gate.begin();
   try {
-    const { visits } = await api(`/api/staff/customers/${c.id}/visits`, { signal: req.signal });
+    const [{ visits }, { consents }] = await Promise.all([
+      api(`/api/staff/customers/${c.id}/visits`, { signal: req.signal }),
+      api(`/api/staff/customers/${c.id}/consents`, { signal: req.signal }),
+    ]);
     if (!req.ok()) return;
     content.replaceChildren(
+      consentsSection(consents),
+      h('h3', { class: 'sch-sub' }, 'Riwayat terapi'),
       h('p', { class: 'muted' }, `No RM ${c.rm_no || '–'}${c.phone ? ` · ${fmtPhone(c.phone)}` : ''} · ${fmtNum(visits.length)} kali terapi`),
       ...(visits.length ? visits.map((v) => h('div', { class: 'visit' },
         h('b', null, fmtDate(v.created_at)),

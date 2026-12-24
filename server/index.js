@@ -337,6 +337,7 @@ function shutdown(signal) {
   }, 10_000);
   force.unref();
   stopWorker();
+  import('./incoming.js').then((m) => m.stopLateCheck()).catch(() => {});
   server.close(() => {
     closeDb();
     console.log('  Server ditutup.');
@@ -377,4 +378,5 @@ if (process.env.NODE_ENV === 'test') {
 }
 
 startWorker();
+(await import('./incoming.js')).startLateCheck();
 console.log(`  Acesio Dashboard berjalan di http://localhost:${server.address().port}\n`);

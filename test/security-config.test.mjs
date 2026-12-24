@@ -124,7 +124,7 @@ test('cookie, logout, peran, foto, dan SOAP mengikuti batas server', async () =>
     assert.equal((await srv.call('/uploads/lama.png', { cookie: admin })).status, 200);
     assert.equal((await srv.call(`/uploads/usr${sari.json.id}-10-abcdef.png`, { cookie: sv })).status, 200);
 
-    const bot = await srv.call('/api/bot/records', { method: 'POST', body: { username: 'budi' } });
+    const bot = await srv.call('/api/bot/services');
     assert.equal(bot.status, 401);
     assert.equal(JSON.stringify(bot.json).includes('kunci-uji-keamanan-01'), false);
     assert.equal((await srv.call('/api/webhook', { method: 'POST', body: {} })).status, 404);

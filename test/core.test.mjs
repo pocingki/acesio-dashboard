@@ -301,7 +301,7 @@ describe('inventaris endpoint', () => {
     'GET /api/staff/customers/:id/visits',
     'PATCH /api/sv/services/:id', 'GET /api/sv/commissions', 'GET /api/sv/commissions/:userId',
     'PUT /api/sv/commissions/:userId', 'GET /api/sv/accounts', 'POST /api/sv/accounts', 'PATCH /api/sv/accounts/:id',
-    'GET /api/bot/services', 'GET /api/bot/customers', 'GET /api/bot/customers/:id/history', 'POST /api/bot/records',
+    'GET /api/bot/services', 'GET /api/bot/customers', 'GET /api/bot/customers/:id/history',
   ];
 
   test('semua endpoint lama masih terdaftar (tanpa login)', () => {

@@ -92,10 +92,9 @@ test('ketepatan waktu dulu: tugas tetap bisa di-approve, komisi sekali, status k
   assert.equal(again.status, 409, again.text);
   assert.equal(commissionOf(uBudi).rows, 1);
 
-  const bot = await api(null, 'POST', '/api/bot/records', {
-    username: 'budi', customer_rm: 'RM-APR', service_ids: [1], request_id: 'bot-setelah-hadir',
-  }, { 'X-API-Key': BOT_KEY });
-  assert.equal(bot.status, 409, bot.text);
+  // jalur bot untuk mencatat layanan sudah dihapus: komisi hanya lewat jadwal
+  const bot = await api(null, 'POST', '/api/bot/records', { username: 'budi', customer_rm: 'RM-APR', service_ids: [1] }, { 'X-API-Key': BOT_KEY });
+  assert.equal(bot.status, 404, bot.text);
   assert.equal(commissionOf(uBudi).rows, 1);
 
   const fresh = await api('adm', 'GET', `/api/staff/users/${uBudi}/detail?day=${DAY}`);

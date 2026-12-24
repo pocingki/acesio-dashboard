@@ -201,15 +201,15 @@ export function openIntegrationDrawer(onState) {
         onChange: (on) => run(() => put({ send_visit: on })),
       }),
       toggle({
-        id: 'intg-forms', label: 'Kirim konfirmasi jadwal + penilaian lewat WhatsApp', on: s.send_forms,
-        desc: 'Saat jadwal untuk Calon Customer (dari WhatsApp, sudah bayar DP) dibuat, customer menerima pesan bahwa jadwal sudah dibuat, pengingat agar tidak telat, dan diminta memberi nilai 1–5 serta kritik & saran langsung di chat. Hasilnya masuk ke menu Kritik & Saran. Status kirim tampil di detail jadwal dan menu Status Pesan.',
+        id: 'intg-forms', label: 'Kirim konfirmasi jadwal lewat WhatsApp', on: s.send_forms,
+        desc: 'Saat jadwal untuk Calon Customer (dari WhatsApp, sudah bayar DP) dibuat, customer menerima pesan bahwa jadwal sudah dibuat dan pengingat agar tidak telat. Status kirim tampil di detail jadwal.',
         onChange: (on) => run(() => put({ send_forms: on })),
       }),
       s.send_forms && !s.can_send_forms
         ? h('p', { class: 'intg-err' }, 'Kunci WhatsApp ini belum boleh mengirim pesan (izin messages:send). Minta admin WA-AMN menambah izin itu, lalu tekan Tes sambungan.')
         : null,
       s.send_forms
-        ? h('p', { class: 'hint' }, 'Pesan hanya dikirim gratis, dalam 24 jam sejak chat terakhir customer. Lewat dari itu pesan tidak dikirim dan staf diminta menghubungi customer manual. Teks pesan dan pertanyaan nilai diatur di WA-AMN: Pengaturan > Agen CRM > Konfirmasi jadwal + penilaian lewat chat.')
+        ? h('p', { class: 'hint' }, 'Pesan hanya dikirim gratis, dalam 24 jam sejak chat terakhir customer. Lewat dari itu pesan tidak dikirim dan staf diminta menghubungi customer manual. Teks pesan diatur di WA-AMN: Pengaturan > Agen CRM > Konfirmasi jadwal.')
         : null,
       null);
   }

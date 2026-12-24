@@ -1,48 +1,20 @@
-// Konfirmasi jadwal + penilaian lewat chat untuk Calon Customer (pengajuan WhatsApp yang sudah bayar DP dan setuju S&K).
-// Saat jadwalnya dibuat, Acesio mengantre pesan ke WA-AMN (kind scheduleConfirm, vars.ref = id jadwal). WA-AMN
-// mengirim konfirmasi + daftar pilihan "Beri nilai" (1-5), lalu menanyakan kritik & saran, dan mengirim hasilnya
-// kembali ke POST /api/bot/feedback (receiveChatFeedback). Tidak ada link/halaman form lagi.
+// Konfirmasi jadwal untuk Calon Customer (pengajuan WhatsApp yang sudah bayar DP dan setuju S&K).
+// Saat jadwalnya dibuat, Acesio mengantre pesan ke WA-AMN (kind scheduleConfirm, vars.ref = id jadwal) dan WA-AMN
+// mengirim konfirmasi jadwal. Penilaian customer ditanyakan dan disimpan di WA-AMN saja (tidak ada di Acesio).
 // Pesan hanya dikirim gratis, dalam 24 jam sejak pesan terakhir customer; lewat dari itu WA-AMN menolak
 // (WINDOW_CLOSED) dan staf diminta menghubungi customer manual. Teks diatur di Pengaturan WA-AMN (Agen CRM).
-// Status pesan per jadwal disimpan di customer_form_links (kind 'feedback'); token_hash hanya pengenal acak.
+// Status pesan per jadwal disimpan di customer_form_links (kind 'feedback' = nama lama kolom; isinya konfirmasi jadwal).
 // Modul ini tidak mengimpor schedules.js (schedules.js yang memakai status dari sini), jadi tidak ada impor melingkar.
 import crypto from 'node:crypto';
 import { db, tx } from './db.js';
-import { HttpError, normalizePhone } from './util.js';
+import { HttpError } from './util.js';
 import { logAudit } from './audit.js';
-import { notifyStaff, NOTIFICATION_TYPES as NT } from './notifications.js';
 import { formSendReady, enqueueFormMessage } from './integration.js';
 
-export const FEEDBACK_STATUSES = Object.freeze(['baru', 'ditindaklanjuti', 'selesai']);
-export const FEEDBACK_PAGE_SIZE = 50;
-export const TEXT_MAX = 2000;
 export const FREE_WINDOW_MS = 23.5 * 3_600_000; // sama dengan WA-AMN: margin 30 menit dari batas 24 jam
-export const MESSAGE_STAGES = Object.freeze(['antre', 'terkirim', 'gagal', 'dilewati', 'dinilai']);
+export const MESSAGE_STAGES = Object.freeze(['antre', 'terkirim', 'gagal', 'dilewati']);
 
-// eslint-disable-next-line no-control-regex
-const CTRL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
-const cleanText = (v) => String(v ?? '').replace(/\r\n?/g, '\n').replace(CTRL, '')
-  .replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-const nowIso = () => new Date().toISOString();
-
-function textField(v, label, max = TEXT_MAX) {
-  const s = cleanText(v);
-  if (s.length > max) throw new HttpError(400, `${label} maksimal ${max} karakter`, 'FORM_INVALID');
-  return s;
-}
-
-// ---------- status untuk jadwal (dipakai schedules.js) ----------
-// Map schedule_id -> waktu penilaian masuk.
-export function feedbackMap(scheduleIds) {
-  const ids = [...new Set(scheduleIds.map(Number))].filter((n) => n > 0);
-  const out = new Map();
-  if (!ids.length) return out;
-  const rows = db.prepare(`SELECT schedule_id, MAX(created_at) AS at FROM feedback
-    WHERE schedule_id IN (${ids.map(() => '?').join(',')}) GROUP BY schedule_id`).all(...ids);
-  for (const r of rows) out.set(r.schedule_id, r.at);
-  return out;
-}
-
+// ---------- konfirmasi jadwal ----------
 function scheduleBasics(id) {
   return db.prepare(`SELECT s.id, s.day, s.start_time, s.status, s.user_id, s.customer_id, c.name AS customer_name, c.phone AS customer_phone
     FROM schedules s JOIN customers c ON c.id = s.customer_id WHERE s.id = ?`).get(Number(id));
@@ -56,7 +28,7 @@ export function autoSendInfo() {
   return formSendReady();
 }
 
-// Catatan pesan untuk satu jadwal (pesan lama yang belum dinilai diganti).
+// Catatan pesan untuk satu jadwal (pesan lama yang belum terkirim diganti).
 function insertRecord({ s, actor, auto }) {
   const created = new Date();
   db.prepare("DELETE FROM customer_form_links WHERE schedule_id = ? AND kind = 'feedback' AND used_at = ''").run(s.id);
@@ -71,13 +43,12 @@ function queueConfirm({ s, rec }) {
   return enqueueFormMessage({ linkId: rec.id, customerId: s.customer_id, name: s.customer_name, phone: s.customer_phone, day: s.day, kind: 'scheduleConfirm', vars });
 }
 
-/** Kirim ulang konfirmasi jadwal + penilaian (tombol di detail jadwal). Berhasil hanya bila customer masih dalam 24 jam. */
+/** Kirim ulang konfirmasi jadwal (tombol di detail jadwal). Berhasil hanya bila customer masih dalam 24 jam. */
 export function resendConfirm({ scheduleId, actor, ip = '' }) {
   return tx(() => {
     const s = scheduleBasics(scheduleId);
     if (!s) throw new HttpError(404, 'Jadwal tidak ditemukan');
     if (s.status === 'batal') throw new HttpError(409, 'Jadwal ini sudah dibatalkan', 'SCHEDULE_STATE');
-    if (db.prepare('SELECT 1 FROM feedback WHERE schedule_id = ?').get(s.id)) throw new HttpError(409, 'Customer sudah memberi nilai untuk jadwal ini', 'FORM_DONE');
     if (!s.customer_phone) throw new HttpError(409, 'Customer belum punya nomor WhatsApp', 'SEND_NOT_READY');
     const info = autoSendInfo();
     if (!info.ready) throw new HttpError(409, info.reason, 'SEND_NOT_READY');
@@ -120,37 +91,6 @@ export function confirmSchedule(scheduleId) {
   }
 }
 
-/**
- * Penilaian lewat chat dari WA-AMN: { schedule_id, phone, rating 1-5, text?, at? }.
- * Nomor wajib sama dengan nomor customer jadwal itu. Sekali per jadwal; kiriman ulang -> replayed.
- */
-export function receiveChatFeedback(body) {
-  const b = body && typeof body === 'object' ? body : {};
-  const sid = Number(b.schedule_id);
-  if (!Number.isInteger(sid) || sid < 1) throw new HttpError(400, 'schedule_id wajib berupa angka', 'FORM_INVALID');
-  const rating = Number(b.rating);
-  if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new HttpError(400, 'rating harus 1 sampai 5', 'FORM_INVALID');
-  const text = textField(b.text, 'Kritik & saran');
-  return tx(() => {
-    const s = scheduleBasics(sid);
-    if (!s) throw new HttpError(404, 'Jadwal tidak ditemukan');
-    const phone = normalizePhone(b.phone);
-    if (!phone || phone !== normalizePhone(s.customer_phone)) throw new HttpError(403, 'Nomor tidak cocok dengan customer jadwal ini', 'PHONE_MISMATCH');
-    const prev = db.prepare('SELECT id FROM feedback WHERE schedule_id = ?').get(s.id);
-    if (prev) return { ok: true, id: prev.id, replayed: true };
-    const at = Number.isNaN(Date.parse(b.at)) ? nowIso() : new Date(b.at).toISOString();
-    const info = db.prepare(`INSERT INTO feedback (customer_id, schedule_id, user_id, rating, kritik, saran, contact_ok, created_at)
-      VALUES (?, ?, ?, ?, ?, '', 0, ?)`).run(s.customer_id, s.id, s.user_id, rating, text, at);
-    db.prepare("UPDATE customer_form_links SET used_at = ? WHERE schedule_id = ? AND kind = 'feedback' AND used_at = ''").run(at, s.id);
-    notifyStaff({
-      type: NT.kritik_baru,
-      title: rating <= 2 ? 'Penilaian rendah dari customer' : 'Penilaian baru dari customer',
-      body: `${s.customer_name} · nilai ${rating}/5${text ? ' · ada kritik/saran' : ''}`,
-    });
-    return { ok: true, id: Number(info.lastInsertRowid) };
-  });
-}
-
 /** Data WhatsApp dari pengajuan (raw_data): DP, S&K, dan sisa jendela kirim gratis. */
 export function waInfo(rawJson, at = Date.now()) {
   let d = {};
@@ -163,7 +103,7 @@ export function waInfo(rawJson, at = Date.now()) {
     dp_paid_at: iso(d.dp_paid_at),
     terms: d.terms_text ? {
       version: Number(d.terms_version) || 1, at: iso(d.terms_at),
-      text: String(d.terms_text).slice(0, 1000), summary: String(d.terms_summary || '').slice(0, 500),
+      text: String(d.terms_text).slice(0, 8000), summary: String(d.terms_summary || '').slice(0, 1500),
     } : null,
     last_customer_at: last,
     free_until: freeUntil,
@@ -175,8 +115,8 @@ export function waInfo(rawJson, at = Date.now()) {
 function msgStatus(row) {
   if (!row) return null;
   return {
-    id: row.id, stage: row.used_at ? 'dinilai' : (row.send_status || 'antre'), auto: !!row.auto, created_at: row.created_at,
-    send_status: row.send_status, send_via: row.send_via, send_error: row.send_error, sent_at: row.sent_at, used_at: row.used_at,
+    id: row.id, stage: row.send_status || 'antre', auto: !!row.auto, created_at: row.created_at,
+    send_status: row.send_status, send_via: row.send_via, send_error: row.send_error, sent_at: row.sent_at,
   };
 }
 
@@ -184,70 +124,4 @@ export function formLinksFor(scheduleId, customerId) {
   const feedback = db.prepare("SELECT * FROM customer_form_links WHERE schedule_id = ? AND kind = 'feedback' ORDER BY id DESC LIMIT 1").get(Number(scheduleId));
   const lead = db.prepare("SELECT id FROM incoming_leads WHERE customer_id = ? AND schedule_id = ? AND status = 'accepted' LIMIT 1").get(Number(customerId), Number(scheduleId));
   return { feedback: msgStatus(feedback), candidate: !!lead, auto: autoSendInfo() };
-}
-
-// Daftar pesan konfirmasi (menu Status Pesan). stage: antre | terkirim | gagal | dilewati | dinilai
-export function listFormLinks({ stage, page = 1 } = {}) {
-  const where = ["l.kind = 'feedback'"];
-  const args = [];
-  if (stage === 'dinilai') where.push("l.used_at != ''");
-  else if (stage) { where.push("l.used_at = '' AND l.send_status = ?"); args.push(stage); }
-  const w = `WHERE ${where.join(' AND ')}`;
-  const total = db.prepare(`SELECT COUNT(*) AS n FROM customer_form_links l ${w}`).get(...args).n;
-  const rows = db.prepare(`SELECT l.*, c.name AS customer_name, c.rm_no AS customer_rm, c.phone AS customer_phone, s.day, s.start_time
-    FROM customer_form_links l JOIN customers c ON c.id = l.customer_id LEFT JOIN schedules s ON s.id = l.schedule_id
-    ${w} ORDER BY l.id DESC LIMIT ? OFFSET ?`).all(...args, FEEDBACK_PAGE_SIZE, (page - 1) * FEEDBACK_PAGE_SIZE);
-  return {
-    items: rows.map((r) => ({
-      ...msgStatus(r), schedule: { id: r.schedule_id, day: r.day, start_time: r.start_time },
-      customer: { id: r.customer_id, name: r.customer_name, rm_no: r.customer_rm, phone: r.customer_phone },
-    })),
-    total, page, pageSize: FEEDBACK_PAGE_SIZE, auto: autoSendInfo(),
-  };
-}
-
-// ---------- kritik & saran (staf) ----------
-const FEEDBACK_SELECT = `SELECT f.*, c.name AS customer_name, c.rm_no AS customer_rm, c.phone AS customer_phone,
-  u.name AS therapist_name, s.day AS schedule_day, s.start_time AS schedule_time, hb.name AS handled_by_name
-  FROM feedback f
-  JOIN customers c ON c.id = f.customer_id
-  LEFT JOIN users u ON u.id = f.user_id
-  LEFT JOIN schedules s ON s.id = f.schedule_id
-  LEFT JOIN users hb ON hb.id = f.handled_by`;
-
-const feedbackToApi = (r) => ({
-  id: r.id, created_at: r.created_at, rating: r.rating, admin_rating: r.admin_rating ?? null, therapist_rating: r.therapist_rating,
-  kritik: r.kritik, saran: r.saran, contact_ok: !!r.contact_ok, status: r.status, follow_note: r.follow_note,
-  handled_by_name: r.handled_by_name || '', handled_at: r.handled_at,
-  customer: { id: r.customer_id, name: r.customer_name, rm_no: r.customer_rm, phone: r.customer_phone },
-  therapist: r.user_id ? { id: r.user_id, name: r.therapist_name } : null,
-  schedule: r.schedule_id ? { id: r.schedule_id, day: r.schedule_day, start_time: r.schedule_time } : null,
-});
-
-export function listFeedback({ status, page = 1, low = false } = {}) {
-  const where = [];
-  const args = [];
-  if (status) { where.push('f.status = ?'); args.push(status); }
-  if (low) where.push('f.rating <= 2');
-  const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
-  const total = db.prepare(`SELECT COUNT(*) AS n FROM feedback f ${w}`).get(...args).n;
-  const rows = db.prepare(`${FEEDBACK_SELECT} ${w} ORDER BY f.id DESC LIMIT ? OFFSET ?`).all(...args, FEEDBACK_PAGE_SIZE, (page - 1) * FEEDBACK_PAGE_SIZE);
-  const counts = { baru: 0, ditindaklanjuti: 0, selesai: 0 };
-  for (const r of db.prepare('SELECT status, COUNT(*) AS n FROM feedback GROUP BY status').all()) counts[r.status] = r.n;
-  const avg = db.prepare('SELECT ROUND(AVG(rating), 2) AS a, COUNT(*) AS n FROM feedback').get();
-  return { items: rows.map(feedbackToApi), total, page, pageSize: FEEDBACK_PAGE_SIZE, counts, average: avg.a ?? null, count_all: avg.n };
-}
-
-export function updateFeedback(id, body, actor, ip = '') {
-  return tx(() => {
-    const row = db.prepare('SELECT * FROM feedback WHERE id = ?').get(Number(id));
-    if (!row) throw new HttpError(404, 'Kritik & saran tidak ditemukan');
-    const status = body.status === undefined ? row.status : String(body.status);
-    if (!FEEDBACK_STATUSES.includes(status)) throw new HttpError(400, 'Status harus baru, ditindaklanjuti, atau selesai');
-    const note = body.follow_note === undefined ? row.follow_note : textField(body.follow_note, 'Catatan tindak lanjut');
-    if (status === 'selesai' && !note) throw new HttpError(400, 'Isi catatan tindak lanjut sebelum menandai selesai', 'FORM_INVALID');
-    db.prepare('UPDATE feedback SET status = ?, follow_note = ?, handled_by = ?, handled_at = ? WHERE id = ?').run(status, note, actor?.id ?? null, nowIso(), row.id);
-    logAudit({ actor, action: 'feedback.update', targetType: 'feedback', targetId: row.id, detail: { from: row.status, to: status }, ip });
-    return feedbackToApi(db.prepare(`${FEEDBACK_SELECT} WHERE f.id = ?`).get(row.id));
-  });
 }

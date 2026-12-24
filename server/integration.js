@@ -14,7 +14,7 @@ import { HttpError } from './util.js';
 import { seal, open } from './secretbox.js';
 import { notifyStaff, NOTIFICATION_TYPES as NT } from './notifications.js';
 
-// Pesan ke pasien dari Acesio hanya link Form Pernyataan dan Kritik & Saran, dan tetap dikirim lewat WA-AMN (/api/v1/messages).
+// Pesan ke pasien dari Acesio hanya konfirmasi jadwal, dan tetap dikirim lewat WA-AMN (/api/v1/messages).
 const REQUIRED_SCOPES = ['leads:write', 'events:write'];
 const SCOPE_LABEL = {
   'leads:write': 'mengisi data pelanggan',
@@ -296,7 +296,7 @@ export function enqueueVisit({ customer, serviceIds, day }) {
   }
 }
 
-// ---------------------------------------------------------------- konfirmasi jadwal + link Kritik & Saran ke customer
+// ---------------------------------------------------------------- konfirmasi jadwal ke customer
 // Dikirim lewat POST /api/v1/messages di WA-AMN (scope messages:send) dengan kind 'scheduleConfirm': teksnya diatur
 // di Pengaturan WA-AMN. Hanya pesan biasa dalam 24 jam sejak pesan terakhir customer (gratis); di luar itu WA-AMN
 // menolak 409 WINDOW_CLOSED -> gagal tetap (tidak dicoba ulang) dan staf diberi tahu untuk menghubungi manual.
@@ -526,7 +526,7 @@ export function state() {
     sent_24h: n("SELECT COUNT(*) AS n FROM integration_outbox WHERE status = 'sent' AND sent_at >= ?", day),
     last_ok_at: S.last_ok_at || '',
   };
-  const FORM_LABEL = { scheduleConfirm: 'Konfirmasi jadwal + Kritik & Saran' };
+  const FORM_LABEL = { scheduleConfirm: 'Konfirmasi jadwal' };
   const recent = db.prepare('SELECT id, created_at, status, attempts, last_error, payload, kind FROM integration_outbox ORDER BY id DESC LIMIT 8').all().map((r) => {
     let p = {};
     try { p = JSON.parse(r.payload); } catch { /* abaikan */ }

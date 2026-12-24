@@ -92,7 +92,7 @@ test('belum tersambung: jadwal dibuat, konfirmasi tidak dikirim dan alasannya te
   assert.equal(s.json.code, 'SEND_NOT_READY');
 });
 
-test('tersambung: jadwal Calon Customer -> konfirmasi + permintaan nilai terkirim sekali; jadwal biasa tidak dikirimi', async () => {
+test('tersambung: jadwal Calon Customer -> konfirmasi jadwal terkirim sekali; jadwal biasa tidak dikirimi', async () => {
   assert.equal((await call('/api/sv/integration/connect', { code })).status, 200);
   assert.equal((await call('/api/sv/integration', { enabled: true }, sv, 'PUT')).status, 200);
   const st = (await call('/api/sv/integration')).json;
@@ -124,15 +124,13 @@ test('tersambung: jadwal Calon Customer -> konfirmasi + permintaan nilai terkiri
   await new Promise((res) => setTimeout(res, 800));
   assert.equal(fake.messages.length, before2);
 
-  // Customer menilai lewat chat -> WA-AMN mengirim ke Acesio -> status "dinilai".
-  const fb = await srv.call('/api/bot/feedback', { method: 'POST', body: { schedule_id: sid, phone: '081234567002', rating: 5, text: 'Mantap' }, headers: { 'x-api-key': botKey } });
-  assert.equal(fb.status, 200, fb.text);
-  assert.equal((await detail(sid)).forms.feedback.stage, 'dinilai');
-  assert.equal((await detail(sid)).feedback.done, true);
-
-  const list = (await call('/api/staff/form-links?stage=dinilai')).json;
-  assert.ok(list.items.some((x) => x.schedule.id === sid));
-  assert.equal((await call('/api/staff/form-links?stage=salah')).status, 400);
+  // Penilaian hanya di WA-AMN: Acesio tidak menerima penilaian dan tidak punya menu Status Pesan / Kritik & Saran.
+  const fb = await srv.call('/api/bot/feedback', { method: 'POST', body: { schedule_id: sid, phone: '081234567002', rating: 5 }, headers: { 'x-api-key': botKey } });
+  assert.equal(fb.status, 404);
+  assert.equal((await detail(sid)).forms.feedback.stage, 'terkirim');
+  assert.equal((await detail(sid)).feedback, undefined);
+  assert.equal((await call('/api/staff/form-links')).status, 404);
+  assert.equal((await call('/api/staff/feedback')).status, 404);
 });
 
 test('diterima tanpa jadwal: konfirmasi dikirim saat jadwal pertamanya dibuat', async () => {

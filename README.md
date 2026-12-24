@@ -120,7 +120,7 @@ Hanya untuk user pemilik jadwal. Lima tipe: `tugas_baru`, `tugas_diubah`, `tugas
 - **Customer** dikenali dari **No RM** (unik, huruf besar/kecil sama). Nomor WA dinormalisasi ke `62812...`.
 - **Total customer** dihitung per orang unik, **total pelayanan** per layanan yang diinput.
 - **Jadwal dijalankan hanya pada tanggalnya** (D2): user hanya bisa memulai dan menyelesaikan jadwal yang `day`-nya hari ini menurut `APP_TZ`; selain itu 409 `SCHEDULE_NOT_TODAY`. Jadwal lampau yang belum selesai hanya bisa dilihat.
-- **Input user wajib lewat jadwal** (D3): `POST /api/records` tanpa `schedule_id` ditolak 400 `SCHEDULE_REQUIRED`. Jalur bot (`/api/bot/records`) tidak berubah.
+- **Input user wajib lewat jadwal** (D3): `POST /api/records` tanpa `schedule_id` ditolak 400 `SCHEDULE_REQUIRED`. Jalur bot untuk mencatat layanan (`/api/bot/records`) sudah dihapus: layanan dan komisi hanya tercatat lewat jadwal.
 - **SOAP kunjungan** (D4): empat bagian wajib (S, O, A, P), tiap bagian minimal 3 dan maksimal 2000 karakter setelah dirapikan; kurang dari itu 400 `SOAP_REQUIRED`.
 - **"Customer hari ini"** (D7) = jumlah customer unik pada jadwal hari ini yang statusnya bukan Dibatalkan.
 - **Layanan ditentukan admin** (D12): 1 sampai 29 layanan unik per jadwal, hanya bisa diubah selama status Baru. User tidak memilih layanan.
@@ -173,17 +173,23 @@ Kode error baru: `SCHEDULE_REQUIRED`, `SOAP_REQUIRED`, `SCHEDULE_NOT_TODAY`, `SC
 
 `POST /api/records` menerima header `Idempotency-Key` (8–100 karakter `A-Za-z0-9_-`). Permintaan ulang dengan key yang sama **tidak membuat data baru**: server mengembalikan respons semula dengan header `Idempotent-Replay: true`. Key yang sama dengan isi SOAP atau jadwal yang berbeda ditolak 409 `IDEMPOTENCY_CONFLICT`. Key disimpan 24 jam per user. Tanpa header, pengiriman ulang untuk jadwal yang sudah Selesai ditolak 409 `SCHEDULE_STATE`; klien yang bisa mengulang kiriman (aplikasi web, bot) sebaiknya tetap selalu mengirim key supaya jawabannya sama dengan yang pertama.
 
-## Calon Customer, konfirmasi jadwal, dan Kritik & Saran
+## Calon Customer dan konfirmasi jadwal
 
 Alur dari WhatsApp (WA-AMN): customer mengisi data diri, menyetujui S&K (tombol *Saya Setuju*), menerima info DP, lalu admin WA-AMN menekan **Selesaikan percakapan → Sudah bayar DP**. Data diri, booking, S&K, dan waktu DP masuk ke Acesio sebagai **Calon Customer (dari WA)** di menu Customer, lengkap dengan **sisa waktu kirim gratis** (24 jam sejak pesan terakhir customer). Admin memilih terapis dan jam lalu **Jadwalkan**. Satu booking (`booking_id`) hanya masuk sekali.
 
-Saat jadwal Calon Customer dibuat, customer otomatis menerima **konfirmasi jadwal** (tanpa nama terapis, dengan pengingat agar tidak telat) yang sekaligus meminta **nilai 1–5** lewat tombol daftar WhatsApp, lalu **kritik & saran** lewat chat. Teksnya diatur di WA-AMN: **Pengaturan → Agen CRM → Konfirmasi jadwal + penilaian lewat chat**. Pesan dikirim sekali per booking, hanya sebagai pesan biasa (gratis) bila customer masih dalam 24 jam; lewat dari itu tidak dikirim, statusnya *Tidak terkirim* dan staf mendapat notifikasi untuk menghubungi customer manual. Tidak ada template berbayar. Jadwal yang bukan dari WhatsApp tidak dikirimi apa pun.
+Saat jadwal Calon Customer dibuat, customer otomatis menerima **konfirmasi jadwal** (tanpa nama terapis, dengan pengingat agar tidak telat). Teksnya diatur di WA-AMN: **Pengaturan → Agen CRM → Konfirmasi jadwal**.
 
-Penilaian masuk dari WA-AMN lewat `POST /api/bot/feedback` (kunci bot; nomor harus sama dengan nomor customer jadwal; sekali per jadwal) ke menu **Kritik & Saran** (Baru → Ditindaklanjuti → Selesai, wajib catatan) dan memunculkan notifikasi staf. Satu nilai saja: pelayanan admin selama booking.
+**Penilaian customer hanya ada di WA-AMN** (menu Penilaian di sana). Acesio tidak lagi punya menu Kritik & Saran / Status Pesan; tabel lamanya dihapus.
 
-Syarat kirim: integrasi WhatsApp menyala, pilihan *Kirim konfirmasi jadwal + penilaian* aktif (menu Integrasi), dan kunci WA-AMN punya izin `messages:send`. `PUBLIC_URL` tidak diperlukan lagi. **Status** tampil di detail jadwal dan menu **Status Pesan**: Antre kirim → Terkirim, menunggu nilai → Sudah dinilai, atau Tidak terkirim beserta alasannya (tombol **Kirim ulang ke WA**).
+**Surat Persetujuan S&K (wajib).** Booking dari WhatsApp hanya diterima bila membawa persetujuan S&K customer (`terms_text`, `terms_at`, versi, cara setuju, isi balasan, ID pesan WhatsApp); tanpa itu ditolak `TERMS_REQUIRED`, dan pengajuan tanpa S&K tidak bisa dijadwalkan. Bukti dicatat sekali di tabel `terms_consents`: tidak bisa diubah atau dihapus (trigger database), dan diberi sidik SHA-256 + kode keaslian. Di menu Customer, tombol **Rincian** menampilkan bagian **Persetujuan S&K** dengan tombol **Unduh PDF**: surat A4 berkop (identitas customer, data booking, teks S&K lengkap, bukti persetujuan elektronik, dasar UU ITE, kode keaslian). Bila isi bukti diubah di luar sistem, surat tertulis **TIDAK VALID**. Setiap unduhan tercatat di Log Audit. Antrean Calon Customer juga menampilkan status S&K dan tombol unduhnya.
 
-Form Pernyataan (tanda tangan) sudah dihapus dan diganti S&K di WhatsApp; link/halaman Kritik & Saran (`/f/<token>`) diganti penilaian lewat chat. Tabel lamanya dibiarkan sebagai arsip.
+**Keluhan & catatan dari WhatsApp**: kolom tambahan formulir booking (mis. Keluhan) dan catatan WA-AMN tampil di antrean Calon Customer, lalu disimpan ke kolom **Catatan** customer saat diterima. Untuk customer lama, catatan baru ditambahkan di bawah catatan yang ada (bertanggal), tidak menimpa.
+
+**Kop surat**: Pengaturan → **Kop Surat** (supervisor). Unggah PNG/JPG memanjang (lebar ≥ 800 px) atau file Word (.docx) yang kopnya berupa gambar; bisa kembali ke kop bawaan (`server/assets/letterhead.png`).
+
+Syarat kirim: integrasi WhatsApp menyala, pilihan *Kirim konfirmasi jadwal* aktif (menu Integrasi), dan kunci WA-AMN punya izin `messages:send`. **Status** tampil di detail jadwal: Antre kirim → Terkirim, atau Tidak terkirim beserta alasannya (tombol **Kirim ulang ke WA**).
+
+Form Pernyataan (tanda tangan) sudah dihapus dan diganti S&K di WhatsApp (bukti: Surat Persetujuan S&K). Link/halaman Kritik & Saran (`/f/<token>`) sudah dihapus.
 
 API: `POST /api/staff/schedules/:id/confirm` (kirim ulang), `GET /api/staff/form-links?stage&page`, `GET/PATCH /api/staff/feedback`, bot `POST /api/bot/feedback`.
 
@@ -201,13 +207,9 @@ curl -H "X-API-Key: $KEY" "http://localhost:3000/api/bot/customers?q=rina"
 curl -H "X-API-Key: $KEY" http://localhost:3000/api/bot/customers/1/history
 curl -H "X-API-Key: $KEY" http://localhost:3000/api/bot/services
 
-# Catat layanan atas nama terapis. request_id mencegah data ganda saat bot mengulang kiriman
-curl -X POST -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
-  http://localhost:3000/api/bot/records \
-  -d '{"username":"budi","customer_rm":"RM-001","service_ids":[1,3],"request_id":"wa-msg-8f31c2a9"}'
 ```
 
-`request_id` (atau header `Idempotency-Key` yang sama) **wajib**. Pengiriman ulang, webhook ganda, atau dua permintaan bersamaan dengan ID yang sama mengembalikan hasil pertama dan tidak menambah layanan atau komisi. ID yang sama dengan isi berbeda ditolak 409 `IDEMPOTENCY_CONFLICT`. Tambahkan `schedule_id` bila aktivitas itu jadwal yang sama: komisi dicatat sekali, baik yang masuk lebih dulu bot maupun penyelesaian tugas. Tanpa `schedule_id`, tiap `request_id` adalah aktivitas terpisah. Data bot ditandai "via WA bot" di laporan. Bot **tidak membuat customer baru**: No RM tidak ada = 404. Jalur bot tidak memakai SOAP. Input tanpa `schedule_id` ditolak (409) bila hari itu sudah di-approve.
+Bot hanya membaca data (layanan, customer, riwayat, slot) dan mengirim pengajuan Calon Customer. Bot **tidak bisa mencatat layanan atau komisi**; itu hanya lewat jadwal.
 
 ## Integrasi WhatsApp (WhatsApp)
 
@@ -249,7 +251,7 @@ npm run backup -- --keep 30    # simpan 30 terbaru
 
 Memakai `VACUUM INTO`, jadi **aman saat server hidup** (bukan menyalin berkas mentah yang bisa setengah tertulis), lalu memeriksa `integrity_check` sebelum menghapus backup lama. Folder `backups/` ada di `.gitignore`.
 
-Backup database **tidak** mencakup `data/uploads/` (foto) atau `integration.key` (kunci token WhatsApp). Salin keduanya terpisah, dengan izin yang sama ketatnya. Berkas backup ditulis mode `600` bila sistemnya mendukung, dan berisi SOAP. Jadwal cron dan prosedur pemulihan ada di [docs/DEPLOY.md](docs/DEPLOY.md).
+Kop surat yang diunggah di menu **Kop Surat** ikut dibackup (`acesio-<waktu>.letterhead.png|jpg` di samping database; untuk memulihkan, salin ke `data/letterhead.png|jpg`). Backup database **tidak** mencakup `data/uploads/` (foto) atau `integration.key` (kunci token WhatsApp). Salin keduanya terpisah, dengan izin yang sama ketatnya. Berkas backup ditulis mode `600` bila sistemnya mendukung, dan berisi SOAP. Jadwal cron dan prosedur pemulihan ada di [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## Tes
 
