@@ -27,7 +27,7 @@ add('GET', '/api/my/home', 'user', ({ user }) => {
   }
 
   // Dari yang berjalan hari ini: berapa yang menunggu SOAP, lewat batas SOAP, atau menunggu approve (jadwal lama tanpa fase tidak dihitung).
-  const phases = { soap: 0, lewat: 0, menunggu: 0 };
+  const phases = { melayani: 0, soap: 0, lewat: 0, menunggu: 0 };
   for (const r of db.prepare(`${SCHEDULE_SELECT} WHERE s.user_id = ? AND s.day = ? AND s.status = 'berjalan'`).all(user.id, today)) { const ph = phaseOf(r); if (ph) phases[ph]++; }
 
   // Berikutnya: baru/berjalan hari ini dengan jam mulai terdekat yang belum lewat; bila semua sudah lewat, yang paling awal.

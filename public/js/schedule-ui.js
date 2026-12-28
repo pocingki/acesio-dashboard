@@ -6,9 +6,9 @@ export const SCHEDULE_STATUS_LABEL = {
   baru: 'Baru', berjalan: 'Sedang dijalani', selesai: 'Selesai', batal: 'Dibatalkan',
 };
 
-// Fase jadwal berjalan (dari server): soap = menunggu SOAP (batas 23.00 WIB), lewat = batas SOAP terlewat (komisi tidak
+// Fase jadwal berjalan (dari server): melayani = sedang melayani (belum menekan Selesai melayani), soap = menunggu SOAP (batas 23.00 WIB), lewat = batas SOAP terlewat (komisi tidak
 // berlaku kecuali admin/supervisor mengisikan), menunggu = SOAP tersimpan & belum di-approve. Setelah approve jadwal Selesai.
-export const PHASE_LABEL = { soap: 'Isi SOAP', lewat: 'SOAP terlambat', menunggu: 'Menunggu approve' };
+export const PHASE_LABEL = { melayani: 'Sedang melayani', soap: 'Isi SOAP', lewat: 'SOAP terlambat', menunggu: 'Menunggu approve' };
 // Opsi filter status untuk staf: empat status + pseudo-status "menunggu".
 export const STAFF_STATUS_FILTER = { ...SCHEDULE_STATUS_LABEL, menunggu: 'Menunggu approve' };
 

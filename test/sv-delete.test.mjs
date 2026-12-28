@@ -58,9 +58,9 @@ function mkRecord(userId, batch) {
 }
 const count = (sql, ...a) => db.prepare(sql).get(...a).n;
 
-test('rute hapus akun hanya supervisor; hapus jadwal untuk staf (admin dibatasi di handler)', () => {
+test('rute hapus akun dan hapus jadwal untuk staf (admin dibatasi di handler: hanya akun User / jadwal Batal)', () => {
   const acc = routes.find((x) => x.method === 'DELETE' && x.rx.test('/api/sv/accounts/1'));
-  assert.equal(acc.access, 'sv');
+  assert.equal(acc.access, 'staff'); // admin hanya akun User: dites di revisi-admin-melayani.test.mjs
   const sch = routes.find((x) => x.method === 'DELETE' && x.rx.test('/api/sv/schedules/1'));
   assert.equal(sch.access, 'staff');
 });

@@ -161,6 +161,7 @@ test('workflow harian: jadwal, SOAP gagal di tengah, dua approve terpisah, komis
   assert.ok(mine.json.schedules.some((s) => s.id === sch.id));
 
   assert.equal((await post(`/api/my/schedules/${sch.id}/start`, {}, therapist)).status, 200);
+  assert.equal((await post(`/api/my/schedules/${sch.id}/served`, {}, therapist)).status, 200); // Selesai melayani
   const badSoap = await post('/api/records', { schedule_id: sch.id, soap: { s: '', o: 'x', a: 'y', p: 'z' } }, therapist);
   assert.equal(badSoap.status, 400);
   assert.equal(recordCount().n, 0);
@@ -220,6 +221,7 @@ test('API 400 dicatat gagal tetap; 403 blokir dilewati; 500 diulang tanpa dobel;
   await customer('RM-F5-400', { name: 'Empat Ratus', phone: '081234567803' });
   const sch = await task({ rm: 'RM-F5-400', start: '13:00', end: '13:01' });
   assert.equal((await post(`/api/my/schedules/${sch.id}/start`, {}, therapist)).status, 200);
+  assert.equal((await post(`/api/my/schedules/${sch.id}/served`, {}, therapist)).status, 200); // Selesai melayani
   await post('/api/records', { schedule_id: sch.id, soap: VALID_SOAP }, therapist);
   setNow('13:05');
   const approved = await post(`/api/staff/schedules/${sch.id}/approve`, {}, sv);
@@ -243,6 +245,7 @@ test('API 400 dicatat gagal tetap; 403 blokir dilewati; 500 diulang tanpa dobel;
   await customer('RM-F5-403', { name: 'Diblokir', phone: '081234567804' });
   const sch2 = await task({ rm: 'RM-F5-403', start: '14:00', end: '14:01' });
   assert.equal((await post(`/api/my/schedules/${sch2.id}/start`, {}, therapist)).status, 200);
+  assert.equal((await post(`/api/my/schedules/${sch2.id}/served`, {}, therapist)).status, 200); // Selesai melayani
   await post('/api/records', { schedule_id: sch2.id, soap: VALID_SOAP }, therapist);
   setNow('14:05');
   assert.equal((await post(`/api/staff/schedules/${sch2.id}/approve`, {}, sv)).status, 200);
@@ -257,6 +260,7 @@ test('API 400 dicatat gagal tetap; 403 blokir dilewati; 500 diulang tanpa dobel;
   await customer('RM-F5-500', { name: 'Lima Ratus', phone: '081234567805' });
   const sch3 = await task({ rm: 'RM-F5-500', start: '15:00', end: '15:01' });
   assert.equal((await post(`/api/my/schedules/${sch3.id}/start`, {}, therapist)).status, 200);
+  assert.equal((await post(`/api/my/schedules/${sch3.id}/served`, {}, therapist)).status, 200); // Selesai melayani
   await post('/api/records', { schedule_id: sch3.id, soap: VALID_SOAP }, therapist);
   setNow('15:05');
   assert.equal((await post(`/api/staff/schedules/${sch3.id}/approve`, {}, sv)).status, 200);
@@ -276,6 +280,7 @@ test('API 400 dicatat gagal tetap; 403 blokir dilewati; 500 diulang tanpa dobel;
   await customer('RM-F5-401', { name: 'Tak Berhak', phone: '081234567806' });
   const sch4 = await task({ rm: 'RM-F5-401', start: '16:00', end: '16:01' });
   assert.equal((await post(`/api/my/schedules/${sch4.id}/start`, {}, therapist)).status, 200);
+  assert.equal((await post(`/api/my/schedules/${sch4.id}/served`, {}, therapist)).status, 200); // Selesai melayani
   await post('/api/records', { schedule_id: sch4.id, soap: VALID_SOAP }, therapist);
   setNow('16:05');
   assert.equal((await post(`/api/staff/schedules/${sch4.id}/approve`, {}, sv)).status, 200);
@@ -298,6 +303,7 @@ test('timeout dan server mati tidak menggagalkan pencatatan dan tidak membekukan
   await customer('RM-F5-TO', { name: 'Waktu Habis', phone: '081234567807' });
   const sch = await task({ rm: 'RM-F5-TO', start: '17:00', end: '17:01' });
   assert.equal((await post(`/api/my/schedules/${sch.id}/start`, {}, therapist)).status, 200);
+  assert.equal((await post(`/api/my/schedules/${sch.id}/served`, {}, therapist)).status, 200); // Selesai melayani
   await post('/api/records', { schedule_id: sch.id, soap: VALID_SOAP }, therapist);
   setNow('17:05');
   const t0 = Date.now();
@@ -331,6 +337,7 @@ test('nomor tidak valid tidak dikirim', async () => {
   await customer('RM-F5-NOPHONE', { name: 'Tanpa Nomor', phone: '' });
   const sch = await task({ rm: 'RM-F5-NOPHONE', start: '18:00', end: '18:01' });
   assert.equal((await post(`/api/my/schedules/${sch.id}/start`, {}, therapist)).status, 200);
+  assert.equal((await post(`/api/my/schedules/${sch.id}/served`, {}, therapist)).status, 200); // Selesai melayani
   await post('/api/records', { schedule_id: sch.id, soap: VALID_SOAP }, therapist);
   setNow('18:05');
   assert.equal((await post(`/api/staff/schedules/${sch.id}/approve`, {}, sv)).status, 200);

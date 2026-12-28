@@ -26,6 +26,7 @@ let cust;
 async function ready(who, userId, serviceIds) {
   const s = await mk({ userId, serviceIds });
   assert.equal((await api(who, 'POST', `/api/my/schedules/${s.id}/start`)).status, 200);
+  assert.equal((await api(who, 'POST', `/api/my/schedules/${s.id}/served`)).status, 200); // Selesai melayani
   assert.equal((await api(who, 'POST', '/api/records', { schedule_id: s.id, soap: VALID_SOAP })).status, 200);
   return s.id;
 }

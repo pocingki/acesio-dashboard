@@ -9,6 +9,8 @@ import { readPeriod, parseId, readFormat, realYmd } from './history.js';
 
 const nowIso = () => new Date().toISOString();
 const isSv = (u) => u.role === 'supervisor';
+// Angka komisi: admin dan supervisor (admin kini juga mengatur komisi). Approve ulang tetap khusus supervisor (isSv).
+const seesCommission = (u) => u.role === 'supervisor' || u.role === 'admin';
 const blank = (v) => v === undefined || v === null || String(v).trim() === '';
 
 // Parameter opsional user_id: kosong = tidak difilter, selain angka = 400.
@@ -55,7 +57,7 @@ add('GET', '/api/staff/summary', 'staff', ({ user, query }) => {
   const row = db.prepare(`
     SELECT COUNT(DISTINCT r.customer_id) AS customers, COUNT(r.id) AS services, COALESCE(SUM(r.commission), 0) AS commission
     FROM records r ${where.length ? 'WHERE ' + where.join(' AND ') : ''}`).get(...args);
-  if (!isSv(user)) delete row.commission;
+  if (!seesCommission(user)) delete row.commission;
   return { summary: row, attendance: lateCounts(period) };
 });
 
@@ -84,7 +86,7 @@ add('GET', '/api/staff/users', 'staff', ({ user, query }) => {
     FROM users u LEFT JOIN records r ON r.user_id = u.id ${join}
     WHERE u.role = 'user' OR r.id IS NOT NULL
     GROUP BY u.id ORDER BY u.name COLLATE NOCASE`).all(...lp.args, ...args);
-  if (!isSv(user)) rows.forEach((r) => delete r.total_commission);
+  if (!seesCommission(user)) rows.forEach((r) => delete r.total_commission);
   return { users: rows };
 });
 
@@ -130,7 +132,7 @@ add('GET', '/api/staff/users/:id/detail', 'staff', ({ user, params, query }) => 
   let records = [];
   let review = null;
   if (day) {
-    records = db.prepare(`${recordSelect(isSv(user))} WHERE r.user_id = ? AND r.day = ? ORDER BY r.id DESC`).all(u.id, day);
+    records = db.prepare(`${recordSelect(seesCommission(user))} WHERE r.user_id = ? AND r.day = ? ORDER BY r.id DESC`).all(u.id, day);
     review = db.prepare(`SELECT d.late, d.reviewed_at, rv.name AS reviewed_by FROM day_reviews d JOIN users rv ON rv.id = d.reviewed_by
       WHERE d.user_id = ? AND d.day = ?`).get(u.id, day) || null;
   }
@@ -169,7 +171,7 @@ add('POST', '/api/staff/reviews', 'staff', ({ req, user, body }) => {
 });
 
 add('GET', '/api/staff/export', 'staff', ({ user, query, res }) => {
-  const sv = isSv(user);
+  const sv = seesCommission(user);
   const period = readPeriod(query);
   const userId = optionalUserId(query);
   const format = readFormat(query);

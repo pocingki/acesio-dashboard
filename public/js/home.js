@@ -69,7 +69,7 @@ export function homeView(main, user, ctx, { goTo }) {
     try {
       await api(`/api/my/schedules/${s.id}/start`, { method: 'POST', signal });
       if (!ctx.isCurrent()) return;
-      goTo('input', { scheduleId: s.id }); // isi SOAP saat pelayanan selesai
+      goTo('input', { scheduleId: s.id }); // layar melayani: Selesai melayani lalu isi SOAP
       return;
     } catch (e) {
       if (e.aborted || !ctx.isCurrent()) return;
@@ -93,7 +93,7 @@ export function homeView(main, user, ctx, { goTo }) {
     } else if (s.status === 'berjalan' && s.phase === 'menunggu') {
       action = h('span', { class: 'hitem__wait', role: 'status' }, 'Menunggu approve');
     } else if (s.status === 'berjalan') {
-      action = h('button', { class: 'btn btn--primary btn--sm', type: 'button', onclick: () => goTo('input', { scheduleId: s.id }) }, 'Isi SOAP');
+      action = h('button', { class: 'btn btn--primary btn--sm', type: 'button', onclick: () => goTo('input', { scheduleId: s.id }) }, s.phase === 'melayani' ? 'Selesai melayani' : 'Isi SOAP');
     } else {
       action = h('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: toSchedule }, 'Lihat');
     }
@@ -112,10 +112,12 @@ export function homeView(main, user, ctx, { goTo }) {
     const late = ph.lewat || 0;
     const waiting = ph.menunggu || 0;
     const needSoap = ph.soap || 0;
+    const serving = ph.melayani || 0;
     return h('section', { class: 'hsched', 'aria-labelledby': 'hs-title' },
       h('div', { class: 'hsched__head' },
         h('h2', { id: 'hs-title' }, 'Jadwal Saya Hari Ini'),
         h('button', { class: 'hlink', type: 'button', onclick: toSchedule }, 'Lihat semua & selesai →')),
+      serving ? h('p', { class: 'hnotice', role: 'status' }, `${fmtNum(serving)} tugas sedang dilayani. Tekan Selesai melayani setelah pelayanan selesai, lalu isi SOAP.`) : null,
       needSoap ? h('p', { class: 'hnotice', role: 'status' }, `${fmtNum(needSoap)} tugas menunggu SOAP. Isi SOAP setelah pelayanan selesai, paling lambat pukul 23.00 WIB, agar komisi berlaku.`) : null,
       late ? h('p', { class: 'hnotice', role: 'status' }, `${fmtNum(late)} tugas melewati batas SOAP. Hubungi admin atau supervisor.`) : null,
       waiting ? h('p', { class: 'hnotice', role: 'status' }, `${fmtNum(waiting)} tugas menunggu approve admin atau supervisor.`) : null,

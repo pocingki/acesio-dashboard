@@ -326,7 +326,8 @@ if (!db.prepare("SELECT 1 FROM pragma_table_info('incoming_leads') WHERE name = 
 // 0 = jadwal lama atau timer dimatikan. due_at = batas waktu hitung mundur (diisi saat SOAP disimpan).
 // approved_at/approved_by = admin/supervisor yang menyatakan pekerjaan terapis selesai (saat itu jadwal Selesai).
 // Hanya menambah kolom bila belum ada (aman dijalankan berulang); status jadwal tidak berubah.
-for (const [col, ddl] of [['flow', 'INTEGER NOT NULL DEFAULT 0'], ['due_at', "TEXT NOT NULL DEFAULT ''"], ['approved_at', "TEXT NOT NULL DEFAULT ''"], ['approved_by', 'INTEGER REFERENCES users(id)']]) {
+// served_at = waktu terapis menekan "Selesai melayani"; form SOAP baru terbuka setelah itu (fase melayani -> soap).
+for (const [col, ddl] of [['flow', 'INTEGER NOT NULL DEFAULT 0'], ['due_at', "TEXT NOT NULL DEFAULT ''"], ['approved_at', "TEXT NOT NULL DEFAULT ''"], ['approved_by', 'INTEGER REFERENCES users(id)'], ['served_at', "TEXT NOT NULL DEFAULT ''"]]) {
   if (!db.prepare("SELECT 1 FROM pragma_table_info('schedules') WHERE name = ?").get(col)) db.exec(`ALTER TABLE schedules ADD COLUMN ${col} ${ddl}`);
 }
 

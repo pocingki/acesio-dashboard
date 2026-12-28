@@ -20,16 +20,19 @@ const ATT_PAGE_SIZE = 50;
 
 export function renderStaffApp(root, user, { onLogout }) {
   const sv = user.role === 'supervisor';
+  const staff = sv || user.role === 'admin'; // admin: Pengaturan Layanan (+ komisi) dan Akun User (hanya akun terapis)
   const tabs = [{ id: 'report', label: 'Laporan' }, { id: 'customers', label: 'Customer' }, { id: 'schedule', label: 'Jadwal' }];
-  if (sv) {
+  if (staff) {
     tabs.push({
       label: 'Pengaturan',
       items: [
         { id: 'services', label: 'Pengaturan Layanan', desc: 'Nama, foto, dan komisi layanan' },
-        { id: 'accounts', label: 'Akun User', desc: 'Pengguna dan hak akses' },
-        integrationItem(),
-        { id: 'letterhead', label: 'Kop Surat', desc: 'Kop untuk Surat Persetujuan S&K (PDF)' },
-        { id: 'audit', label: 'Log Audit', desc: 'Riwayat aktivitas pengguna' },
+        { id: 'accounts', label: 'Akun User', desc: sv ? 'Pengguna dan hak akses' : 'Akun terapis' },
+        ...(sv ? [
+          integrationItem(),
+          { id: 'letterhead', label: 'Kop Surat', desc: 'Kop untuk Surat Persetujuan S&K (PDF)' },
+          { id: 'audit', label: 'Log Audit', desc: 'Riwayat aktivitas pengguna' },
+        ] : []),
       ],
     });
   }
@@ -46,10 +49,10 @@ export function renderStaffApp(root, user, { onLogout }) {
       if (id === 'report') reportView(main, user, c);
       else if (id === 'customers') customersView(main, user, c);
       else if (id === 'schedule') scheduleView(main, user, c);
-      else if (id === 'services') settingsView(main, c);
+      else if (id === 'services' && staff) settingsView(main, c);
       else if (id === 'audit' && sv) auditView(main, c);
       else if (id === 'letterhead' && sv) letterheadView(main, c);
-      else if (id === 'accounts' && sv) accountsView(main, user, c);
+      else if (id === 'accounts' && staff) accountsView(main, user, c);
     },
   });
   const baseDispose = shell.dispose;
@@ -81,7 +84,7 @@ const stampOf = (from, to) => (from || to ? `${from || 'awal'}_${to || 'akhir'}`
 
 // ======================= LAPORAN =======================
 function reportView(main, user, ctx) {
-  const sv = user.role === 'supervisor';
+  const sv = user.role === 'supervisor' || user.role === 'admin'; // = melihat komisi (admin kini juga mengatur komisi)
   const gate = createGate(ctx); // ringkasan, grafik, data user
   const attGate = createGate(ctx); // Laporan Kinerja (berhalaman)
   // Default: hanya hari ini. Kosongkan tanggal untuk melihat keseluruhan.
@@ -305,6 +308,7 @@ export function dayState(late, day, today) {
 
 function openUserDetail(u, me, { day: startDay, period, checkRange, onChanged, ctx = NO_CTX }) {
   const sv = me.role === 'supervisor';
+  const seesComm = sv || me.role === 'admin';
   const gate = createGate(ctx);
   const body = h('div', null, h('p', { class: 'muted' }, 'Memuat…'));
   openModal({ title: u.name, content: body, size: 'detail', onClose: () => gate.cancel() });
@@ -440,17 +444,17 @@ function openUserDetail(u, me, { day: startDay, period, checkRange, onChanged, c
   const openGroups = new Set(); // grup terbuka bertahan saat memuat ulang / ganti tanggal
   function render(d) {
     const customers = new Set(d.records.map((r) => r.customer_id)).size;
-    const commission = sv ? d.records.reduce((a, r) => a + (Number(r.commission) || 0), 0) : 0;
+    const commission = seesComm ? d.records.reduce((a, r) => a + (Number(r.commission) || 0), 0) : 0;
     const pills = [
       empPill(d.user.employment),
       h('span', { class: 'pill' }, `${fmtNum(customers)} customer`),
       h('span', { class: 'pill' }, `${fmtNum(d.records.length)} pelayanan`),
-      sv ? h('span', { class: 'pill' }, `${fmtRp(commission)} komisi`) : null,
+      seesComm ? h('span', { class: 'pill' }, `${fmtRp(commission)} komisi`) : null,
     ];
     // Satu baris per customer; klik untuk rincian layanan (catatan tampil di rincian bila ada).
     const table = d.records.length
       ? customerGroups(groupRecords(d.records), {
-        open: openGroups, showCommission: sv, label: 'Data pelayanan per customer',
+        open: openGroups, showCommission: seesComm, label: 'Data pelayanan per customer',
         renderService: sv ? (r) => h('button', {
           class: 'icon-btn icon-btn--danger', type: 'button', title: 'Hapus', 'aria-label': `Hapus ${r.service_name} untuk ${r.customer_name}`,
           onclick: async () => {
@@ -780,13 +784,15 @@ async function openCommissionEditor(u, allUsers, onSaved, ctx = NO_CTX) {
   });
 }
 
-// ======================= AKUN (SUPERVISOR) =======================
+// ======================= AKUN (SUPERVISOR; ADMIN HANYA AKUN USER) =======================
 function accountsView(main, me, ctx) {
   const gate = createGate(ctx);
   const box = h('div');
   main.append(
     h('div', { class: 'page-head' },
-      h('div', null, h('h1', null, 'Akun user'), h('p', { class: 'muted' }, 'Hanya akun yang terdaftar di sini yang bisa masuk.')),
+      h('div', null, h('h1', null, 'Akun user'), h('p', { class: 'muted' }, me.role === 'supervisor'
+        ? 'Hanya akun yang terdaftar di sini yang bisa masuk.'
+        : 'Hanya akun yang terdaftar di sini yang bisa masuk. Admin mengelola akun terapis; akun Admin dan Supervisor diatur supervisor.')),
       h('button', { class: 'btn btn--primary', type: 'button', onclick: () => openAccountEditor(null, load, me) }, icon('plus', 18), 'Tambah akun')),
     box);
   async function load() {
@@ -805,8 +811,8 @@ function accountsView(main, me, ctx) {
           h('td', { 'data-label': 'Status kerja' }, a.role === 'user' ? empPill(a.employment) : h('span', { class: 'muted' }, '–')),
           h('td', { 'data-label': 'Status' }, h('span', { class: `pill${a.active ? '' : ' pill--off'}` }, a.active ? 'Aktif' : 'Nonaktif')),
           h('td', { 'data-label': 'Aksi' }, h('div', { class: 'row-actions' },
-            h('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: () => openAccountEditor(a, load, me) }, 'Ubah'),
-            a.role !== 'supervisor' && a.id !== me.id
+            canManage(me, a) ? h('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: () => openAccountEditor(a, load, me) }, 'Ubah') : null,
+            canManage(me, a) && a.role !== 'supervisor' && a.id !== me.id
               ? h('button', { class: 'btn btn--danger btn--sm', type: 'button', 'aria-label': `Hapus akun ${a.name}`, onclick: () => deleteAccount(a, load) }, 'Hapus')
               : null)))))), 'Tabel akun user'));
     } catch (e) {
@@ -817,7 +823,10 @@ function accountsView(main, me, ctx) {
   load();
 }
 
-// Hapus akun admin/user (hanya supervisor). Pop-up konfirmasi wajib; data kerja akun ikut terhapus.
+// Supervisor mengelola semua akun; admin hanya akun User (server menegakkan hal yang sama).
+export const canManage = (me, a) => me.role === 'supervisor' || (me.role === 'admin' && a.role === 'user');
+
+// Hapus akun admin/user (supervisor; admin hanya akun User). Pop-up konfirmasi wajib; data kerja akun ikut terhapus.
 async function deleteAccount(a, onDone) {
   const extra = a.role === 'user' && (a.records_count || a.schedules_count)
     ? ` Data kerjanya ikut terhapus permanen: ${a.records_count || 0} layanan/komisi dan ${a.schedules_count || 0} jadwal beserta SOAP.`
@@ -840,8 +849,10 @@ function openAccountEditor(account, onSaved, me) {
   const name = h('input', { class: 'input', value: account ? account.name : '', maxlength: '100' });
   const username = h('input', { class: 'input', value: account ? account.username : '', maxlength: '32', autocapitalize: 'none', spellcheck: 'false', autocomplete: 'off' });
   const password = h('input', { class: 'input', type: 'text', autocomplete: 'off', placeholder: creating ? '' : 'Kosongkan jika tidak diganti' });
-  const role = h('select', { class: 'input select', disabled: isSelf },
-    [['user', 'User (input layanan)'], ['admin', 'Admin (lihat data, approve, tanpa komisi)'], ['supervisor', 'Supervisor (akses penuh)']]
+  const onlyUsers = me.role !== 'supervisor'; // admin hanya membuat/mengubah akun User
+  const role = h('select', { class: 'input select', disabled: isSelf || onlyUsers },
+    [['user', 'User (input layanan)'], ['admin', 'Admin (layanan, komisi, akun terapis, approve)'], ['supervisor', 'Supervisor (akses penuh)']]
+      .filter(([v]) => !onlyUsers || v === 'user')
       .map(([v, l]) => h('option', { value: v, selected: (account ? account.role : 'user') === v ? true : null }, l)));
   const employment = h('select', { class: 'input select' },
     [['tetap', EMP_LABEL.tetap], ['part_time', EMP_LABEL.part_time]].map(([v, l]) => h('option', { value: v, selected: (account ? account.employment : 'tetap') === v ? true : null }, l)));
@@ -857,10 +868,10 @@ function openAccountEditor(account, onSaved, me) {
     field('Nama (tampil di kotak layanan)', name),
     field('Username untuk login', username, 'Huruf, angka, titik, atau strip. Dipakai saat masuk.'),
     field(creating ? 'Password' : 'Password baru', password, 'Minimal 8 karakter. Sampaikan ke yang bersangkutan secara langsung.'),
-    field('Jenis akun', role, isSelf ? 'Anda tidak bisa mengubah jenis akun sendiri.' : null),
+    field('Jenis akun', role, isSelf ? 'Anda tidak bisa mengubah jenis akun sendiri.' : onlyUsers ? 'Admin hanya bisa mengelola akun User (terapis).' : null),
     empField,
     h('div', { class: 'form-grid' },
-      field('Jabatan', jobTitle, 'Hanya supervisor yang bisa mengubah. Pemilik akun hanya melihatnya di profilnya.'),
+      field('Jabatan', jobTitle, 'Hanya admin/supervisor yang bisa mengubah. Pemilik akun hanya melihatnya di profilnya.'),
       field('Tanggal bergabung', joinDate, 'Boleh dikosongkan.')),
     creating ? null : h('label', { class: 'check', for: 'acc-active' }, active, h('span', null, 'Akun aktif (bisa login)')),
     err,

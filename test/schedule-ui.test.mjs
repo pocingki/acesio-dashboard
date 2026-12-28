@@ -54,7 +54,8 @@ test('modul jadwal aman diimpor di Node dan mengekspor scheduleView', async () =
 test('label fase dan opsi filter status staf', () => {
   assert.equal(PHASE_LABEL.menunggu, 'Menunggu approve');
   assert.equal(PHASE_LABEL.soap, 'Isi SOAP');
-  assert.deepEqual(Object.keys(PHASE_LABEL), ['soap', 'lewat', 'menunggu']);
+  assert.equal(PHASE_LABEL.melayani, 'Sedang melayani');
+  assert.deepEqual(Object.keys(PHASE_LABEL), ['melayani', 'soap', 'lewat', 'menunggu']);
   assert.equal(STAFF_STATUS_FILTER.menunggu, 'Menunggu approve');
   assert.deepEqual(Object.keys(STAFF_STATUS_FILTER), ['baru', 'berjalan', 'selesai', 'batal', 'menunggu']);
 });

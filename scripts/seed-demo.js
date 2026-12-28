@@ -24,7 +24,7 @@ const force = process.argv.includes('--force');
 const { db, tx } = await import('../server/db.js');
 const { hashPassword } = await import('../server/auth.js');
 const { ymd } = await import('../server/clock.js');
-const { createSchedule, startSchedule, completeSchedule, cancelSchedule, approveSchedule } = await import('../server/schedules.js');
+const { createSchedule, startSchedule, serveSchedule, completeSchedule, cancelSchedule, approveSchedule } = await import('../server/schedules.js');
 
 const count = (sql) => db.prepare(sql).get().n;
 const problems = [];
@@ -152,7 +152,8 @@ tx(() => {
     const sch = make(w, today, start, end, cust, pos, status === 'baru' && cust === 2 ? 'Customer lama, mulai dari evaluasi keluhan terakhir.' : '');
     scheduleSummary.hariIni += 1;
     if (['berjalan', 'menunggu', 'selesai'].includes(status)) startSchedule({ user: workers[w], id: sch.id });
-    // Alur: Mulai -> SOAP (hitung mundur mulai) -> waktu habis -> approve = Selesai.
+    // Alur: Mulai -> Selesai melayani -> SOAP -> approve = Selesai.
+    if (status === 'menunggu' || status === 'selesai') serveSchedule({ user: workers[w], id: sch.id });
     if (status === 'menunggu' || status === 'selesai') completeSchedule({ user: workers[w], scheduleId: sch.id, soap: SOAP_CONTOH });
     // Demo: majukan batas waktu ke masa lalu seolah hitung mundur sudah habis (jadwal asli menunggu waktunya berjalan).
     if (status === 'menunggu' || status === 'selesai') db.prepare('UPDATE schedules SET due_at = ? WHERE id = ?').run(new Date(Date.now() - 60000).toISOString(), sch.id);

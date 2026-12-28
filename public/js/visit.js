@@ -1,6 +1,7 @@
 // Halaman isi SOAP (dulu tab "Input Customer") untuk user: bekerja HANYA dari jadwal (D3, D12).
 // Customer dan layanan sudah ditentukan admin; user hanya mengisi SOAP kunjungan (S/O/A/P, semua wajib)
-// lalu menyimpan. Alur baru: SOAP diisi saat pelayanan selesai (paling lambat 23.00 WIB); layanan tercatat dan jadwal Selesai
+// lalu menyimpan. Alur baru: setelah Mulai, layar "Sedang melayani"; terapis menekan Selesai melayani, baru form SOAP
+// terbuka. SOAP diisi saat pelayanan selesai (paling lambat 23.00 WIB); layanan tercatat dan jadwal Selesai
 // saat admin/supervisor approve setelah waktu habis. Jadwal lama (tanpa alur ini) tetap selesai langsung saat Simpan.
 // Modul ini tidak menyentuh document/window saat dimuat (aman diimpor tes Node).
 import { api } from './api.js';
@@ -142,6 +143,39 @@ export async function visitView(main, user, ctx, { goTo, params } = {}) {
   if (schedule.status === 'selesai') {
     main.replaceChildren(h('div', { class: 'visit' }, head, customerCard(schedule), servicesBox(schedule), soapReadOnly(schedule),
       h('div', { class: 'visit__actions' }, backBtn('Kembali ke Jadwal Saya'))));
+    return;
+  }
+
+  // ----- sedang melayani: form SOAP baru terbuka setelah Selesai melayani -----
+  if (schedule.status === 'berjalan' && schedule.phase === 'melayani') {
+    const done = h('button', { class: 'btn btn--primary', type: 'button' }, 'Selesai melayani');
+    const err = h('p', { class: 'error visit__error', role: 'alert' });
+    done.addEventListener('click', async () => {
+      if (done.disabled) return;
+      done.disabled = true;
+      done.textContent = 'Menyimpan…';
+      err.textContent = '';
+      try {
+        await api(`/api/my/schedules/${sid}/served`, { method: 'POST', signal });
+        if (!ctx.isCurrent()) return;
+        toast('Pelayanan selesai. Silakan isi SOAP.');
+        main.replaceChildren();
+        await visitView(main, user, ctx, { goTo, params }); // muat ulang: sekarang fase soap -> form SOAP
+      } catch (e) {
+        if (e.aborted || !ctx.isCurrent()) return;
+        err.textContent = e.message;
+        done.disabled = false;
+        done.textContent = 'Selesai melayani';
+      }
+    });
+    main.replaceChildren(h('div', { class: 'visit' },
+      h('div', { class: 'page-head' },
+        h('div', null, h('h1', null, 'Sedang melayani'), h('p', { class: 'muted' }, 'Layani customer sesuai layanan di bawah. Setelah pelayanan selesai, tekan Selesai melayani, lalu isi SOAP paling lambat pukul 23.00 WIB.')),
+        h('div', { class: 'toolbar' }, h('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: toSchedule }, 'Jadwal Saya'))),
+      customerCard(schedule),
+      servicesBox(schedule),
+      err,
+      h('div', { class: 'visit__actions' }, done)));
     return;
   }
 

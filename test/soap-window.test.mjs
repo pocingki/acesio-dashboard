@@ -22,7 +22,11 @@ const api = (who, method, url, body) => srv.call(url, { method, body: body === u
 const one = (q, ...a) => sdb.prepare(q).get(...a);
 const sql = (q, ...a) => sdb.prepare(q).all(...a);
 const mk = (over = {}) => createVisit(srv, cookies.adm, { userId: uBudi, customerId: cust, day: DAY, startTime: '09:00', endTime: '10:00', ...over });
-const start = (who, id) => api(who, 'POST', `/api/my/schedules/${id}/start`);
+// Mulai lalu Selesai melayani: berkas ini menguji jendela SOAP dan approve sesudahnya (langkah melayani dites di revisi-admin-melayani).
+const start = async (who, id) => {
+  const r = await api(who, 'POST', `/api/my/schedules/${id}/start`);
+  return r.status === 200 ? api(who, 'POST', `/api/my/schedules/${id}/served`) : r;
+};
 const approve = (who, id) => api(who, 'POST', `/api/staff/schedules/${id}/approve`);
 const soap = (who, id) => api(who, 'POST', '/api/records', { schedule_id: id, soap: VALID_SOAP });
 const records = () => one('SELECT COUNT(*) AS n FROM records WHERE user_id = ?', uBudi).n;

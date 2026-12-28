@@ -103,7 +103,7 @@ test('roundtrip: template Excel yang diunggah kembali tidak mengubah apa pun', a
   assert.equal(JSON.stringify([await amountsOf(sari), await amountsOf(budi)]), before);
 });
 
-test('impor tercatat di log audit (ringkasan + per terapis); hanya supervisor yang boleh', async () => {
+test('impor tercatat di log audit (ringkasan + per terapis); admin dan supervisor boleh, terapis tidak', async () => {
   const a = (await srv.call('/api/sv/audit?action=commission.import', { cookie: sv })).json;
   assert.ok(a.total >= 1);
   assert.match(a.rows[0].summary, /Impor komisi/);
@@ -111,11 +111,12 @@ test('impor tercatat di log audit (ringkasan + per terapis); hanya supervisor ya
 
   await post(sv, '/api/sv/accounts', { username: 'adm1', name: 'Admin Satu', password: PW, role: 'admin' });
   const admin = (await srv.login('adm1', PW)).cookie;
-  assert.equal((await csvImport(admin, 'No,Layanan,Budi\n1,Layanan 1,1\n')).status, 403);
-  assert.equal((await srv.call('/api/sv/commission-template?format=csv', { cookie: admin })).status, 403);
+  // Revisi: admin kini ikut mengatur komisi (template + impor); log audit tetap khusus supervisor.
+  assert.equal((await srv.call('/api/sv/commission-template?format=csv', { cookie: admin })).status, 200);
+  assert.equal((await srv.call('/api/sv/audit?action=commission.import', { cookie: admin })).status, 403);
   const user = (await srv.login('budi', PW)).cookie;
   assert.equal((await csvImport(user, 'No,Layanan,Budi\n1,Layanan 1,1\n')).status, 403);
-  assert.equal((await amountsOf(budi))[1], 30000, 'tidak berubah oleh akun non-supervisor');
+  assert.equal((await amountsOf(budi))[1], 30000, 'tidak berubah oleh akun terapis');
 });
 
 test('jabatan & tanggal bergabung: supervisor mengisi saat buat/ubah akun, tampil di daftar akun', async () => {

@@ -52,7 +52,7 @@ const audit = (req, user, action, targetType, targetId, detail) => logAudit({
 });
 
 // ----- layanan (nama & foto) -----
-add('PATCH', '/api/sv/services/:id', 'sv', ({ req, user, params, body }) => {
+add('PATCH', '/api/sv/services/:id', 'staff', ({ req, user, params, body }) => {
   const s = db.prepare('SELECT * FROM services WHERE id = ? AND active = 1').get(idParam(params.id));
   if (!s) throw new HttpError(404, 'Layanan tidak ditemukan');
   const name = body.name === undefined ? s.name : cleanName(body.name);
@@ -79,7 +79,7 @@ add('PATCH', '/api/sv/services/:id', 'sv', ({ req, user, params, body }) => {
 }, { limit: LIMITS.image }); // foto base64 di body JSON: batas bawaan terlalu kecil (413)
 
 // ----- tambah dan hapus layanan -----
-add('POST', '/api/sv/services', 'sv', ({ req, user, body }) => {
+add('POST', '/api/sv/services', 'staff', ({ req, user, body }) => {
   const name = cleanName(body.name);
   if (!name) throw new HttpError(400, 'Nama layanan minimal 2 huruf');
   let photo = null;
@@ -101,7 +101,7 @@ add('POST', '/api/sv/services', 'sv', ({ req, user, body }) => {
 // Hapus layanan. Layanan yang belum pernah dipakai dihapus bersih; yang sudah punya riwayat dinonaktifkan
 // (riwayat dan laporan lama tetap utuh, komisi per user untuk layanan itu dibersihkan).
 // Ditolak bila masih dipakai jadwal yang belum selesai, atau bila tinggal satu layanan aktif.
-add('DELETE', '/api/sv/services/:id', 'sv', ({ req, user, params }) => {
+add('DELETE', '/api/sv/services/:id', 'staff', ({ req, user, params }) => {
   const id = idParam(params.id);
   let oldPhoto = null;
   const result = tx(() => {
@@ -136,7 +136,7 @@ add('DELETE', '/api/sv/services/:id', 'sv', ({ req, user, params }) => {
 });
 
 // ----- komisi per user -----
-add('GET', '/api/sv/commissions', 'sv', () => ({
+add('GET', '/api/sv/commissions', 'staff', () => ({
   users: db.prepare(`
     SELECT u.id, u.name, u.username, u.employment, u.active,
            (SELECT COUNT(*) FROM user_commissions c WHERE c.user_id = u.id AND c.amount > 0) AS filled
@@ -144,7 +144,7 @@ add('GET', '/api/sv/commissions', 'sv', () => ({
   total_services: activeServiceCount(),
 }));
 
-add('GET', '/api/sv/commissions/:userId', 'sv', ({ params }) => {
+add('GET', '/api/sv/commissions/:userId', 'staff', ({ params }) => {
   const u = db.prepare("SELECT id, name, username, employment FROM users WHERE id = ? AND role = 'user'").get(idParam(params.userId));
   if (!u) throw new HttpError(404, 'User tidak ditemukan');
   const items = db.prepare(`
@@ -180,7 +180,7 @@ function saveCommissions(req, user, userId, entries, applyToHistory) {
   return { changed, historyRows };
 }
 
-add('PUT', '/api/sv/commissions/:userId', 'sv', ({ req, user, params, body }) => {
+add('PUT', '/api/sv/commissions/:userId', 'staff', ({ req, user, params, body }) => {
   const u = db.prepare("SELECT id FROM users WHERE id = ? AND role = 'user'").get(idParam(params.userId));
   if (!u) throw new HttpError(404, 'User tidak ditemukan');
   const amounts = body.amounts;
@@ -198,7 +198,7 @@ add('PUT', '/api/sv/commissions/:userId', 'sv', ({ req, user, params, body }) =>
 
 // ----- impor komisi per terapis (CSV/Excel), pola yang sama dengan impor data customer -----
 // Template berisi komisi yang berlaku sekarang (satu baris per layanan, satu kolom per terapis aktif).
-add('GET', '/api/sv/commission-template', 'sv', ({ query, res }) => {
+add('GET', '/api/sv/commission-template', 'staff', ({ query, res }) => {
   const format = query.format === 'xlsx' ? 'xlsx' : 'csv';
   const t = commissionTemplate();
   sendExport(res, {
@@ -211,7 +211,7 @@ add('GET', '/api/sv/commission-template', 'sv', ({ query, res }) => {
 
 // Semua atau tidak sama sekali: file dibaca penuh dulu, lalu semua terapis disimpan dalam satu transaksi.
 // Sel kosong tidak mengubah apa pun; baris/sel bermasalah dilewati dan dilaporkan.
-add('POST', '/api/sv/commissions/import', 'sv', ({ req, user, body }) => {
+add('POST', '/api/sv/commissions/import', 'staff', ({ req, user, body }) => {
   const parsed = parseCommissionImport(String(body.format || ''), body.content);
   const applyToHistory = body.apply_to_history === true;
   const result = tx(() => {
@@ -238,15 +238,22 @@ add('POST', '/api/sv/commissions/import', 'sv', ({ req, user, body }) => {
 }, { limit: LIMITS.import });
 
 // ----- akun -----
-// ----- akun -----
-add('GET', '/api/sv/accounts', 'sv', () => ({
+// Supervisor mengelola semua akun. Admin hanya akun berperan User (terapis): tambah, ubah, reset password,
+// nonaktifkan, hapus. Admin tidak bisa membuat/mengubah/menghapus akun Admin atau Supervisor, dan tidak bisa
+// menaikkan peran User, sehingga admin tidak bisa menaikkan aksesnya sendiri.
+const ONLY_USERS = 'Admin hanya bisa mengelola akun User (terapis). Akun Admin dan Supervisor dikelola supervisor.';
+const adminOnlyUsers = (actor, ...roles) => {
+  if (actor.role === 'supervisor') return;
+  if (roles.some((r) => r !== 'user')) throw new HttpError(403, ONLY_USERS);
+};
+add('GET', '/api/sv/accounts', 'staff', () => ({
   accounts: db.prepare(`SELECT u.id, u.username, u.name, u.role, u.employment, u.active, u.created_at, u.job_title, u.join_date,
       (SELECT COUNT(*) FROM records r WHERE r.user_id = u.id) AS records_count,
       (SELECT COUNT(*) FROM schedules s WHERE s.user_id = u.id) AS schedules_count
     FROM users u ORDER BY CASE u.role WHEN 'supervisor' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, u.name COLLATE NOCASE`).all(),
 }));
 
-add('POST', '/api/sv/accounts', 'sv', async ({ req, user, body }) => {
+add('POST', '/api/sv/accounts', 'staff', async ({ req, user, body }) => {
   const username = String(body.username || '').trim();
   const name = cleanName(body.name);
   const password = String(body.password || '');
@@ -256,6 +263,7 @@ add('POST', '/api/sv/accounts', 'sv', async ({ req, user, body }) => {
   if (!name) throw new HttpError(400, 'Nama minimal 2 huruf');
   assertPassword(password);
   if (!ROLES.includes(role)) throw new HttpError(400, 'Jenis akun tidak valid');
+  adminOnlyUsers(user, role);
   if (!EMPLOYMENT.includes(employment)) throw new HttpError(400, 'Status kerja tidak valid');
   const { job_title: jobTitle, join_date: joinDate } = jobFields(body);
   const hash = await hashPassword(password);
@@ -271,9 +279,11 @@ add('POST', '/api/sv/accounts', 'sv', async ({ req, user, body }) => {
   return { id };
 });
 
-add('PATCH', '/api/sv/accounts/:id', 'sv', async ({ req, params, body, user }) => {
+add('PATCH', '/api/sv/accounts/:id', 'staff', async ({ req, params, body, user }) => {
   const id = idParam(params.id);
-  if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(id)) throw new HttpError(404, 'Akun tidak ditemukan');
+  const target = db.prepare('SELECT role FROM users WHERE id = ?').get(id);
+  if (!target) throw new HttpError(404, 'Akun tidak ditemukan');
+  adminOnlyUsers(user, target.role, body.role === undefined ? target.role : body.role); // sebelum hash password
   const changePassword = body.password !== undefined && body.password !== '';
   let hash = null;
   if (changePassword) {
@@ -300,6 +310,7 @@ add('PATCH', '/api/sv/accounts/:id', 'sv', async ({ req, params, body, user }) =
     const role = body.role === undefined ? u.role : body.role;
     const employment = body.employment === undefined ? u.employment : body.employment;
     if (!ROLES.includes(role)) throw new HttpError(400, 'Jenis akun tidak valid');
+    adminOnlyUsers(user, u.role, role); // dicek ulang di dalam transaksi
     if (!EMPLOYMENT.includes(employment)) throw new HttpError(400, 'Status kerja tidak valid');
     const job = jobFields(body, u);
     if (u.id === user.id && (!active || role !== u.role)) throw new HttpError(400, 'Anda tidak bisa menonaktifkan atau mengubah jenis akun sendiri');
@@ -333,13 +344,14 @@ add('PATCH', '/api/sv/accounts/:id', 'sv', async ({ req, params, body, user }) =
 // Data kerja milik akun yang dihapus (layanan/komisi, jadwal beserta SOAP, approve harian) ikut dihapus.
 // Jejak buatan akun itu pada data orang lain (pembuat jadwal, yang meng-approve) dialihkan ke supervisor
 // yang menghapus, supaya riwayat user lain tetap utuh. Semua dalam satu transaksi bersama catatan audit.
-add('DELETE', '/api/sv/accounts/:id', 'sv', ({ req, user, params }) => {
+add('DELETE', '/api/sv/accounts/:id', 'staff', ({ req, user, params }) => {
   const id = idParam(params.id);
   let photo = null;
   const result = tx(() => {
     const u = db.prepare('SELECT id, username, name, role, employment, photo FROM users WHERE id = ?').get(id);
     if (!u) throw new HttpError(404, 'Akun tidak ditemukan');
     if (u.id === user.id) throw new HttpError(400, 'Anda tidak bisa menghapus akun sendiri');
+    adminOnlyUsers(user, u.role);
     if (u.role === 'supervisor') throw new HttpError(400, 'Akun supervisor tidak bisa dihapus. Ubah dulu jenis akunnya jika memang perlu dihapus.');
 
     const records = Number(db.prepare('DELETE FROM records WHERE user_id = ?').run(u.id).changes);

@@ -2,7 +2,7 @@ import { clientIp } from '../auth.js';
 import { add } from './index.js';
 import { requireWorker } from './helpers.js';
 import { parseId, readPeriod } from './history.js';
-import { listMine, getMine, startSchedule } from '../schedules.js';
+import { listMine, getMine, startSchedule, serveSchedule } from '../schedules.js';
 
 // Jadwal milik user yang login. Admin/supervisor mendapat 403 (requireWorker).
 // Logika ada di server/schedules.js.
@@ -22,4 +22,10 @@ add('GET', '/api/my/schedules/:id', 'user', ({ user, params }) => {
 add('POST', '/api/my/schedules/:id/start', 'user', ({ req, user, params }) => {
   requireWorker(user);
   return { schedule: startSchedule({ user, id: parseId(params.id, 'ID jadwal'), ip: clientIp(req) }) };
+});
+
+// Selesai melayani: pelayanan ke customer selesai, form SOAP terbuka.
+add('POST', '/api/my/schedules/:id/served', 'user', ({ req, user, params }) => {
+  requireWorker(user);
+  return { schedule: serveSchedule({ user, id: parseId(params.id, 'ID jadwal'), ip: clientIp(req) }) };
 });

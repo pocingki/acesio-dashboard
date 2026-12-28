@@ -75,8 +75,8 @@ function readWorker(v) {
 const hasCustomerRef = (b) => !blank(b.customer_id) || !blank(b.customer_rm);
 
 // ---------- alur SOAP dan approve ----------
-// Alur: Baru --Mulai--> Sedang dijalani (user melayani customer, TANPA hitung mundur)
-//       --pelayanan selesai, user mengisi SOAP (paling lambat jam SOAP_DEADLINE, default 23.00 WIB, pada tanggal jadwal)-->
+// Alur: Baru --Mulai--> Sedang dijalani (fase melayani: user melayani customer, TANPA hitung mundur)
+//       --Selesai melayani (served_at)--> fase soap: user mengisi SOAP (paling lambat jam SOAP_DEADLINE, default 23.00 WIB, pada tanggal jadwal)-->
 //       Menunggu approve --admin/supervisor approve (hari itu, atau besoknya sampai APPROVE_UNTIL, default 10.00 WIB)-->
 //       Selesai (layanan dan komisi tercatat).
 // Bila SOAP tidak diisi sampai batas, jadwal berfase 'lewat': user tidak bisa mengisi lagi dan komisi tidak berlaku,
@@ -89,11 +89,13 @@ export function timerEnabled() {
 }
 
 // null bila bukan jadwal berjalan beralur baru; selain itu:
-// 'soap' (belum ada SOAP, masih dalam batas waktu) | 'lewat' (belum ada SOAP, batas waktu lewat) | 'menunggu' (SOAP ada, menunggu approve).
+// 'melayani' (sedang melayani, belum menekan Selesai melayani) | 'soap' (sudah selesai melayani, SOAP belum diisi) |
+// 'lewat' (belum ada SOAP, batas waktu lewat) | 'menunggu' (SOAP ada, menunggu approve).
 export function phaseOf(row, at = now()) {
   if (row.status !== 'berjalan' || !row.flow) return null;
   if (row.due_at) return 'menunggu';
-  return soapDeadlinePassed(row.day, at) ? 'lewat' : 'soap';
+  if (soapDeadlinePassed(row.day, at)) return 'lewat';
+  return row.served_at ? 'soap' : 'melayani';
 }
 
 // ---------- bentuk API ----------
@@ -133,6 +135,7 @@ export function toApi(row, { detail = false, staff = false, services } = {}) {
     customer: { id: row.customer_id, rm_no: row.customer_rm, name: row.customer_name, phone: row.customer_phone },
     has_soap: hasSoap,
     started_at: row.started_at,
+    served_at: row.served_at || '', // waktu terapis menekan Selesai melayani
     completed_at: row.completed_at,
     created_at: row.created_at,
     phase: phaseOf(row), // null = jadwal lama / timer mati: SOAP langsung menyelesaikan jadwal
@@ -310,6 +313,7 @@ export function approveSchedule(id, actor, ip = '') {
     if (!cur) throw new HttpError(404, 'Jadwal tidak ditemukan');
     if (cur.status !== 'berjalan' || !cur.flow) throw new HttpError(409, 'Hanya jadwal yang sedang dijalani dan sudah mengisi SOAP yang bisa di-approve', 'SCHEDULE_STATE');
     const phase = phaseOf(cur);
+    if (phase === 'melayani') throw new HttpError(409, 'Terapis belum menekan Selesai melayani dan belum mengisi SOAP, jadi belum bisa di-approve.', 'SOAP_PENDING');
     if (phase === 'soap') throw new HttpError(409, 'Terapis belum mengisi SOAP, jadi belum bisa di-approve.', 'SOAP_PENDING');
     if (phase === 'lewat') throw new HttpError(409, 'Terapis tidak mengisi SOAP sampai batas waktu. Isi atau ubah SOAP lebih dulu lewat Ubah SOAP, lalu approve.', 'SOAP_PENDING');
     if (!approvalOpen(cur.day)) throw new HttpError(409, approvalClosedMessage(), 'APPROVE_CLOSED');
@@ -334,8 +338,9 @@ export function staffSetSoap(id, soapInput, actor, ip = '') {
     const hadSoap = !!(cur.soap_s || cur.soap_o || cur.soap_a || cur.soap_p);
     const late = cur.status === 'berjalan' && !cur.due_at;
     db.prepare(`UPDATE schedules SET soap_s = ?, soap_o = ?, soap_a = ?, soap_p = ?,
-      due_at = CASE WHEN status = 'berjalan' AND due_at = '' THEN ? ELSE due_at END, updated_at = ? WHERE id = ?`)
-      .run(clean.s, clean.o, clean.a, clean.p, stamp, stamp, cur.id);
+      due_at = CASE WHEN status = 'berjalan' AND due_at = '' THEN ? ELSE due_at END,
+      served_at = CASE WHEN status = 'berjalan' AND served_at = '' THEN ? ELSE served_at END, updated_at = ? WHERE id = ?`)
+      .run(clean.s, clean.o, clean.a, clean.p, stamp, stamp, stamp, cur.id);
     audit(actor, ip, 'schedule.soap_staff', cur.id, {
       user_id: cur.user_id, customer_id: cur.customer_id, day: cur.day, from: cur.status,
       first_fill: !hadSoap, late_fill: late && soapDeadlinePassed(cur.day),
@@ -490,9 +495,28 @@ export function startSchedule({ user, id, ip = '' }) {
       const at = now();
       const stamp = at.toISOString();
       // Alur baru: tanpa hitung mundur; due_at diisi saat SOAP disimpan (menandai SOAP sudah ada).
-      db.prepare("UPDATE schedules SET status = 'berjalan', started_at = ?, flow = ?, due_at = '', updated_at = ? WHERE id = ?").run(stamp, timerEnabled() ? 1 : 0, stamp, row.id);
+      db.prepare("UPDATE schedules SET status = 'berjalan', started_at = ?, flow = ?, due_at = '', served_at = '', updated_at = ? WHERE id = ?").run(stamp, timerEnabled() ? 1 : 0, stamp, row.id);
       audit(user, ip, 'schedule.start', row.id, { customer_id: row.customer_id, day: row.day });
       createNotification({ userId: row.user_id, type: NT.tugas_berjalan, scheduleId: row.id, body: notifBody(row.customer_name, row.day, row.start_time) });
+    }
+    return toApi(getScheduleRow(row.id), { detail: true });
+  });
+}
+
+// Fase melayani -> soap: terapis menyatakan pelayanan ke customer selesai, lalu form SOAP terbuka.
+// Diulang (sudah selesai melayani) aman: tidak mengubah apa pun. Jadwal alur lama (flow = 0) tidak memakai langkah ini.
+export function serveSchedule({ user, id, ip = '' }) {
+  return tx(() => {
+    const row = loadRunnable(user, id);
+    if (row.status === 'baru') throw new HttpError(409, 'Tekan Mulai dulu sebelum menyelesaikan pelayanan.', 'SCHEDULE_STATE');
+    const phase = phaseOf(row);
+    if (phase === 'lewat') {
+      throw new HttpError(409, `Batas mengisi SOAP (pukul ${dotTime(soapDeadlineHm())} WIB) sudah lewat. Hubungi admin atau supervisor.`, 'SOAP_DEADLINE');
+    }
+    if (phase === 'melayani') {
+      const stamp = now().toISOString();
+      db.prepare("UPDATE schedules SET served_at = ?, updated_at = ? WHERE id = ? AND served_at = ''").run(stamp, stamp, row.id);
+      audit(user, ip, 'schedule.served', row.id, { customer_id: row.customer_id, day: row.day });
     }
     return toApi(getScheduleRow(row.id), { detail: true });
   });
@@ -529,6 +553,7 @@ export function completeSchedule({ user, scheduleId, soap, ip = '' }) {
     // Tanpa Mulai tidak ada alur SOAP -> hitung mundur -> approve, jadi Baru harus ditolak (kecuali timer dimatikan).
     if (row.status === 'baru' && timerEnabled()) throw new HttpError(409, 'Tekan Mulai dulu sebelum mengisi SOAP.', 'SCHEDULE_STATE');
     const phase = phaseOf(row);
+    if (phase === 'melayani') throw new HttpError(409, 'Tekan Selesai melayani dulu setelah pelayanan ke customer selesai, lalu isi SOAP.', 'SERVICE_PENDING');
     if (phase === 'menunggu') {
       throw new HttpError(409, 'SOAP sudah disimpan. Tugas menunggu approve admin atau supervisor.', 'SOAP_ALREADY_SAVED');
     }

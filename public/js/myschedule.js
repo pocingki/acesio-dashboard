@@ -255,7 +255,9 @@ export function scheduleView(main, user, ctx, { goTo } = {}) {
       s.note ? h('span', { class: 'us-card__note' }, s.note) : null,
       status,
       idle ? h('span', { class: 'us-card__cta' }, h('button', { class: 'btn btn--primary btn--sm', type: 'button', onclick: (e) => mulaiTugas(s, e.currentTarget) }, 'Mulai'))
-        : action === 'start' ? h('span', { class: 'us-card__cta' }, 'Isi SOAP setelah pelayanan selesai (paling lambat 23.00 WIB) →') : null));
+        : action === 'start' ? h('span', { class: 'us-card__cta' }, s.phase === 'melayani'
+          ? 'Sedang melayani. Tekan Selesai melayani setelah pelayanan selesai →'
+          : 'Isi SOAP setelah pelayanan selesai (paling lambat 23.00 WIB) →') : null));
     return h('li', null, btn);
   }
 
@@ -276,9 +278,9 @@ export function scheduleView(main, user, ctx, { goTo } = {}) {
     try {
       await api(`/api/my/schedules/${s.id}/start`, { method: 'POST', signal });
       if (!ctx.isCurrent()) return;
-      // Alur: Mulai -> pelayanan -> isi SOAP (paling lambat 23.00 WIB) -> approve. Langsung buka form SOAP.
+      // Alur: Mulai -> pelayanan -> Selesai melayani -> isi SOAP (paling lambat 23.00 WIB) -> approve. Buka layar melayani.
       if (typeof goTo === 'function') { goTo('input', { scheduleId: s.id }); return; }
-      toast('Tugas dimulai. Isi SOAP setelah pelayanan selesai, paling lambat pukul 23.00 WIB.');
+      toast('Tugas dimulai. Setelah pelayanan selesai, tekan Selesai melayani lalu isi SOAP (paling lambat pukul 23.00 WIB).');
       load();
     } catch (e) {
       if (isAbort(e) || !ctx.isCurrent()) return;
