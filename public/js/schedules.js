@@ -51,11 +51,11 @@ async function busy(btns, fn) {
 }
 
 // Approve = admin atau supervisor menyatakan pekerjaan terapis selesai (jadwal Selesai). Hanya setelah SOAP terisi, pada hari jadwal atau besoknya sampai pukul 10.00 WIB.
-const canApprove = (s) => s.status === 'berjalan' && s.phase === 'menunggu' && s.can_approve !== false;
+export const canApprove = (s) => s.status === 'berjalan' && s.phase === 'menunggu' && s.can_approve !== false;
 // SOAP dan layanan bisa diubah admin/supervisor pada jadwal yang sedang dijalani (alur baru) atau sudah selesai.
 const canEditWork = (s) => s.status === 'selesai' || (s.status === 'berjalan' && !!s.phase);
 
-async function approveRequest(s, { onDone, btns }) {
+export async function approveRequest(s, { onDone, btns }) {
   const label = `${s.customer?.name || 'customer'} (${s.user?.name || 'terapis'})`;
   if (!(await confirmDialog(`Approve pekerjaan ${label}? Jadwal menjadi Selesai dan layanan serta komisi dicatat.`, { confirmText: 'Ya, approve' }))) return;
   await busy(btns, async () => {
@@ -284,10 +284,13 @@ export function scheduleView(main, user, ctx = NO_CTX) {
 }
 
 // ======================= LIHAT DETAIL =======================
-function openDetail(s, ctx = NO_CTX) {
+// onChanged (opsional): dipanggil saat modal ditutup bila jadwal diubah (approve, SOAP, layanan) di dalamnya,
+// supaya halaman pemanggil (mis. Laporan) memuat ulang angkanya.
+export function openDetail(s, ctx = NO_CTX, { onChanged } = {}) {
   const gate = createGate(ctx);
   const content = h('div');
-  openModal({ title: 'Detail jadwal', content, wide: true, onClose: () => gate.cancel() });
+  let changed = false;
+  openModal({ title: 'Detail jadwal', content, wide: true, onClose: () => { gate.cancel(); if (changed && onChanged) onChanged(); } });
 
   function render(d) {
     const row = (label, value) => [h('dt', null, label), h('dd', null, value)];
@@ -316,7 +319,7 @@ function openDetail(s, ctx = NO_CTX) {
       canApprove(d) && !d.overdue
         ? h('div', { class: 'sch-approve' },
           h('p', null, 'SOAP sudah diisi. Periksa SOAP dan layanan di bawah (tambahkan layanan bila customer meminta tambahan), lalu approve untuk menyatakan pekerjaan terapis selesai; layanan dan komisi dicatat saat itu.'),
-          (() => { const b = h('button', { class: 'btn btn--primary', type: 'button' }, 'Approve pekerjaan'); b.addEventListener('click', () => approveRequest(d, { btns: b, onDone: load })); return b; })())
+          (() => { const b = h('button', { class: 'btn btn--primary', type: 'button' }, 'Approve pekerjaan'); b.addEventListener('click', () => approveRequest(d, { btns: b, onDone: () => { changed = true; load(); } })); return b; })())
         : null,
       h('dl', { class: 'kv' },
         row('Tanggal', fmtLongDay(d.day)),

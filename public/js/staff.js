@@ -11,7 +11,8 @@ import {
 import { auditView } from './audit.js';
 import { integrationItem } from './integration.js';
 import { groupRecords, customerGroups } from './groups.js';
-import { scheduleView } from './schedules.js';
+import { scheduleView, openDetail as openScheduleDetail, approveRequest, canApprove } from './schedules.js';
+import { fmtTimeRange, servicesSummary } from './schedule-ui.js';
 import { notificationBell } from './notify.js';
 import { letterheadView } from './letterhead.js';
 
@@ -99,6 +100,8 @@ function reportView(main, user, ctx) {
   const attTable = h('div');
   const attPager = h('nav', { class: 'pager', 'aria-label': 'Halaman laporan kinerja' });
   const usersBox = h('div');
+  const pendingBox = h('div', { class: 'mb' }); // tugas yang SOAP-nya sudah diisi, menunggu approve (semua tanggal)
+  const pendingHead = h('h2', null, 'Tugas menunggu approve');
   let usageData = [];
   let attPage = 1;
 
@@ -158,10 +161,50 @@ function reportView(main, user, ctx) {
     });
   }
 
+  // ---------- tugas menunggu approve (tidak mengikuti periode: semua yang masih menunggu) ----------
+  const pendingGate = createGate(ctx);
+  async function loadPending() {
+    const req = pendingGate.begin();
+    try {
+      const { schedules, total } = await api('/api/staff/schedules?status=menunggu', { signal: req.signal });
+      if (!req.ok()) return;
+      pendingHead.textContent = total ? `Tugas menunggu approve (${fmtNum(total)})` : 'Tugas menunggu approve';
+      if (!schedules.length) {
+        pendingBox.replaceChildren(h('p', { class: 'muted' }, 'Tidak ada tugas yang menunggu approve. Tugas muncul di sini setelah terapis selesai melayani dan mengisi SOAP.'));
+        return;
+      }
+      pendingBox.replaceChildren(tableWrap(h('table', null,
+        h('thead', null, h('tr', null, ['Tanggal', 'Terapis', 'Customer', 'Layanan', 'SOAP diisi', ''].map((t) => h('th', null, t || h('span', { class: 'sr-only' }, 'Aksi'))))),
+        h('tbody', null, schedules.map((s) => {
+          const actions = [];
+          const view = h('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: () => openScheduleDetail(s, ctx, { onChanged: loadAll }) }, 'Lihat SOAP');
+          actions.push(view);
+          if (canApprove(s)) {
+            const ok = h('button', { class: 'btn btn--primary btn--sm', type: 'button' }, 'Approve');
+            ok.addEventListener('click', () => approveRequest(s, { btns: actions, onDone: () => { if (ctx.isCurrent()) loadAll(); } }));
+            actions.push(ok);
+          }
+          return h('tr', null,
+            h('td', { class: 'nowrap', 'data-label': 'Tanggal' }, fmtDay(s.day), h('br'), h('small', { class: 'muted' }, fmtTimeRange(s.start_time, s.end_time))),
+            h('td', { 'data-label': 'Terapis' }, s.user?.name || '-'),
+            h('td', { 'data-label': 'Customer' }, h('b', null, s.customer?.name || '-'), h('br'), h('small', { class: 'muted' }, s.customer?.rm_no ? `No RM ${s.customer.rm_no}` : '')),
+            h('td', { 'data-label': 'Layanan' }, servicesSummary(s.services)),
+            h('td', { class: 'nowrap', 'data-label': 'SOAP diisi' }, s.soap_at ? fmtDate(s.soap_at) : '-'),
+            h('td', { 'data-label': 'Aksi' }, h('div', { class: 'row-actions' }, ...actions,
+              canApprove(s) ? null : h('small', { class: 'muted' }, 'Batas approve lewat'))));
+        }))), 'Tabel tugas menunggu approve'),
+      total > schedules.length ? h('p', { class: 'muted' }, `Menampilkan ${fmtNum(schedules.length)} dari ${fmtNum(total)}. Sisanya ada di tab Jadwal (filter Menunggu approve).`) : null);
+    } catch (e) {
+      if (!req.ok() || isAbort(e)) return;
+      pendingBox.replaceChildren(emptyState('Daftar menunggu approve belum bisa dimuat', e.message));
+    }
+  }
+
   // ---------- ringkasan, grafik, data user ----------
   async function loadAll() {
     const req = gate.begin();
     loadAttendance();
+    loadPending();
     try {
       const [{ summary, attendance }, { users }, { usage }, { charts }] = await Promise.all([
         api(`/api/staff/summary?${qs()}`, { signal: req.signal }),
@@ -273,6 +316,8 @@ function reportView(main, user, ctx) {
         h('div', { class: 'field' }, h('span', { class: 'label' }, 'Tarik data'),
           h('div', { class: 'toolbar toolbar--export' }, downloadButton('CSV', () => exportTarget('csv')), downloadButton('Excel', () => exportTarget('xlsx')))))),
     h('div', { class: 'quick', role: 'group', 'aria-label': 'Periode cepat' }, h('span', { class: 'label' }, 'Periode cepat'), quickBtns),
+    h('div', { class: 'section-head' }, pendingHead),
+    pendingBox,
     rangeMsg,
     stats,
     h('div', { class: 'section-head' }, h('h2', null, 'Grafik customer')),
