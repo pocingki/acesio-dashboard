@@ -43,7 +43,7 @@ before(async () => {
   cookies.adm = (await srv.login('adm1', PASS)).cookie;
   cookies.budi = (await srv.login('budi', PASS)).cookie;
   cookies.sari = (await srv.login('sari', PASS)).cookie;
-  custRina = (await api('adm', 'POST', '/api/staff/customers', { rm_no: 'RM-SH1', name: 'Rina', phone: '081234567890', medical_note: 'CATATAN-ADMIN-SAJA' })).json.id;
+  custRina = (await api('adm', 'POST', '/api/staff/customers', { rm_no: 'RM-SH1', name: 'Rina', phone: '081234567890', medical_note: 'CATATAN-ADMIN-SAJA', note: 'CATATAN-UMUM-STAF' })).json.id;
   custLain = (await api('adm', 'POST', '/api/staff/customers', { rm_no: 'RM-SH2', name: 'Lain', phone: '081234567891' })).json.id;
 });
 after(async () => { await srv.stop(); fs.rmSync(clockDir, { recursive: true, force: true }); });
@@ -66,6 +66,7 @@ test('terapis berbeda melihat SOAP kunjungan sebelumnya setelah Mulai; terbaru d
   const s3 = await mk(uBudi, custRina, '11:00');
   const early = await history('budi', s3.id);
   assert.equal(early.status, 409, 'sebelum Mulai riwayat tertutup');
+  assert.ok(!early.text.includes('CATATAN-ADMIN-SAJA'), 'catatan admin juga tertutup sebelum Mulai');
 
   assert.equal((await api('budi', 'POST', `/api/my/schedules/${s3.id}/start`)).status, 200);
   const r = await history('budi', s3.id);
@@ -79,7 +80,8 @@ test('terapis berbeda melihat SOAP kunjungan sebelumnya setelah Mulai; terbaru d
   assert.equal(r.json.visits[1].soap.s, 'Nyeri pinggang kanan sejak 2 minggu');
   assert.ok(Array.isArray(r.json.visits[0].services) && r.json.visits[0].services.length >= 1);
   assert.ok(!r.text.includes('SOAP-CUSTOMER-LAIN'), 'SOAP customer lain tidak ikut');
-  assert.ok(!r.text.includes('CATATAN-ADMIN-SAJA'), 'catatan SOAP admin di data customer tetap tersembunyi');
+  assert.ok(!r.text.includes('CATATAN-UMUM-STAF'), 'kolom Catatan (umum) tetap khusus staf');
+  assert.equal(r.json.admin_note, 'CATATAN-ADMIN-SAJA', 'catatan SOAP dari admin ikut tampil');
 
   // Tetap terbuka saat mengisi SOAP (setelah Selesai melayani).
   assert.equal((await api('budi', 'POST', `/api/my/schedules/${s3.id}/served`)).status, 200);
@@ -101,4 +103,5 @@ test('akses: jadwal terapis lain 404; admin/supervisor lewat jalur terapis ditol
   const empty = await history('sari', s4.id);
   assert.equal(empty.status, 200);
   assert.deepEqual([empty.json.total, empty.json.visits.length], [0, 0]);
+  assert.equal(empty.json.admin_note, '');
 });

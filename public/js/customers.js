@@ -447,7 +447,7 @@ function openCustomerForm(c, onSaved) {
       field('Domisili', domicile),
       field('Bulan', month, 'Contoh: Oktober 2026.'),
       field('Referensi', reference, 'Ketik singkatan platform (fb, ig, tt, atau kode seperti IG01): otomatis menjadi nama lengkap, mis. Facebook. Isian lain, mis. nama teman, disimpan apa adanya.'),
-      h('div', { class: 'form-grid__full' }, field('SOAP', medical, 'Hanya terlihat oleh admin dan supervisor. Maksimal 2.000 huruf.')),
+      h('div', { class: 'form-grid__full' }, field('SOAP', medical, 'Terlihat oleh admin, supervisor, dan terapis saat melayani customer ini (setelah Mulai). Maksimal 2.000 huruf.')),
       h('div', { class: 'form-grid__full' }, field('Catatan', note, 'Hanya terlihat oleh admin dan supervisor. Maksimal 2.000 huruf.'))),
     err,
     h('div', { class: 'modal__actions' }, h('button', { class: 'btn btn--ghost', type: 'button', onclick: () => modal.close() }, 'Batal'), save));

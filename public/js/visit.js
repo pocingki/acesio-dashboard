@@ -332,14 +332,17 @@ function soapHistoryBox(sid, signal, ctx, { collapsed = false } = {}) {
   const box = collapsed
     ? h('details', { class: 'soap-hist soap-hist--collapsed' }, h('summary', null, title), body)
     : h('section', { class: 'soap-hist', 'aria-label': 'Riwayat SOAP customer' }, title, body);
-  api(`/api/my/schedules/${sid}/soap-history`, { signal }).then(({ visits, total }) => {
+  api(`/api/my/schedules/${sid}/soap-history`, { signal }).then(({ visits, total, admin_note: adminNote }) => {
     if (!ctx.isCurrent()) return;
     title.textContent = `Riwayat SOAP customer (${total})`;
+    // Catatan SOAP dari admin (data customer) selalu di paling atas bila ada.
+    const note = adminNote ? h('div', { class: 'soap-hist__admin' }, h('h3', null, 'Catatan SOAP dari admin'), h('p', null, adminNote)) : null;
     if (!visits.length) {
-      body.replaceChildren(h('p', { class: 'muted' }, 'Belum ada riwayat SOAP. Ini kunjungan pertama customer yang tercatat.'));
+      body.replaceChildren(note || '', h('p', { class: 'muted' }, 'Belum ada riwayat SOAP kunjungan. Ini kunjungan pertama customer yang tercatat.'));
       return;
     }
     body.replaceChildren(
+      note || '',
       h('p', { class: 'muted soap-hist__hint' }, 'SOAP kunjungan sebelumnya, termasuk dari terapis lain. Terbaru di atas; ketuk untuk membuka.'),
       ...visits.map((v, i) => soapHistoryItem(v, i === 0 && !collapsed)),
       total > visits.length ? h('p', { class: 'muted' }, `Menampilkan ${visits.length} kunjungan terbaru dari ${total}.`) : null);

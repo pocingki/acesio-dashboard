@@ -472,7 +472,8 @@ export function getMine(userId, id) {
 }
 
 // Riwayat SOAP customer untuk terapis yang sedang melayani: SOAP kunjungan lain customer yang sama (oleh terapis mana pun),
-// terbaru dulu. Hanya untuk jadwal milik user yang sudah dimulai (berjalan), jadi terapis tidak bisa membuka SOAP customer lain.
+// terbaru dulu, plus catatan SOAP dari admin di data customer (medical_note). Hanya untuk jadwal milik user yang sudah
+// dimulai (berjalan), jadi terapis tidak bisa membuka SOAP customer lain. Kolom Catatan (umum) customer tetap khusus staf.
 export const SOAP_HISTORY_MAX = 30;
 export function soapHistoryMine(userId, id) {
   const row = getScheduleRow(id);
@@ -485,7 +486,9 @@ export function soapHistoryMine(userId, id) {
     FROM schedules s JOIN users u ON u.id = s.user_id
     WHERE ${where} ORDER BY s.day DESC, s.start_time DESC, s.id DESC LIMIT ?`).all(row.customer_id, row.id, SOAP_HISTORY_MAX);
   const svc = servicesOf(rows.map((r) => r.id));
+  const adminNote = db.prepare('SELECT medical_note FROM customers WHERE id = ?').get(row.customer_id)?.medical_note || '';
   return {
+    admin_note: adminNote,
     total,
     visits: rows.map((r) => ({
       id: r.id, day: r.day, start_time: r.start_time, end_time: r.end_time,
