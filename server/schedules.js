@@ -471,6 +471,31 @@ export function getMine(userId, id) {
   return toApi(row, { detail: true });
 }
 
+// Riwayat SOAP customer untuk terapis yang sedang melayani: SOAP kunjungan lain customer yang sama (oleh terapis mana pun),
+// terbaru dulu. Hanya untuk jadwal milik user yang sudah dimulai (berjalan), jadi terapis tidak bisa membuka SOAP customer lain.
+export const SOAP_HISTORY_MAX = 30;
+export function soapHistoryMine(userId, id) {
+  const row = getScheduleRow(id);
+  if (!row || row.user_id !== Number(userId)) throw new HttpError(404, 'Jadwal tidak ditemukan');
+  if (row.status !== 'berjalan') throw new HttpError(409, 'Riwayat SOAP customer terbuka setelah tugas dimulai (tekan Mulai).', 'SCHEDULE_STATE');
+  const hasSoap = "(s.soap_s <> '' OR s.soap_o <> '' OR s.soap_a <> '' OR s.soap_p <> '')";
+  const where = `s.customer_id = ? AND s.id <> ? AND s.status IN ('selesai','berjalan') AND ${hasSoap}`;
+  const total = db.prepare(`SELECT COUNT(*) AS n FROM schedules s WHERE ${where}`).get(row.customer_id, row.id).n;
+  const rows = db.prepare(`SELECT s.id, s.day, s.start_time, s.end_time, s.status, s.user_id, s.soap_s, s.soap_o, s.soap_a, s.soap_p, u.name AS therapist
+    FROM schedules s JOIN users u ON u.id = s.user_id
+    WHERE ${where} ORDER BY s.day DESC, s.start_time DESC, s.id DESC LIMIT ?`).all(row.customer_id, row.id, SOAP_HISTORY_MAX);
+  const svc = servicesOf(rows.map((r) => r.id));
+  return {
+    total,
+    visits: rows.map((r) => ({
+      id: r.id, day: r.day, start_time: r.start_time, end_time: r.end_time,
+      therapist: r.therapist, mine: r.user_id === Number(userId), approved: r.status === 'selesai',
+      services: (svc.get(r.id) || []).map((x) => x.name),
+      soap: { s: r.soap_s, o: r.soap_o, a: r.soap_a, p: r.soap_p },
+    })),
+  };
+}
+
 // Pemeriksaan bersama mulai/selesai: milik user (404), hari ini, status baru/berjalan.
 function loadRunnable(user, id) {
   const row = getScheduleRow(id);

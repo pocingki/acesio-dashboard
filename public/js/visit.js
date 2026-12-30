@@ -174,6 +174,7 @@ export async function visitView(main, user, ctx, { goTo, params } = {}) {
         h('div', { class: 'toolbar' }, h('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: toSchedule }, 'Jadwal Saya'))),
       customerCard(schedule),
       servicesBox(schedule),
+      soapHistoryBox(sid, signal, ctx),
       err,
       h('div', { class: 'visit__actions' }, done)));
     return;
@@ -280,6 +281,7 @@ export async function visitView(main, user, ctx, { goTo, params } = {}) {
     head,
     customerCard(schedule),
     servicesBox(schedule),
+    soapHistoryBox(sid, signal, ctx, { collapsed: true }),
     h('form', { class: 'visit__form', novalidate: true, 'aria-label': 'SOAP kunjungan', onsubmit: (e) => { e.preventDefault(); trySave(); } },
       h('h2', { class: 'visit__title' }, 'SOAP kunjungan'),
       ...fields,
@@ -309,6 +311,43 @@ function servicesBox(schedule) {
       h('h2', { class: 'visit__title' }, `Layanan (${list.length})`),
       ),
     h('ul', { class: 'visit-services__list' }, ...list.map((s) => h('li', null, s.name))));
+}
+
+// Riwayat SOAP customer (kunjungan sebelumnya, terapis mana pun), dimuat terpisah agar layar utama tidak menunggu.
+// collapsed: kotak tertutup (dipakai di form SOAP); di layar melayani terbuka dan SOAP terakhir langsung terlihat.
+export function soapHistoryItem(v, open = false) {
+  const when = `${fmtLongDay(v.day)} · ${fmtTimeRange(v.start_time, v.end_time)}`;
+  const who = v.mine ? `${v.therapist} (kamu)` : v.therapist;
+  return h('details', { class: 'soap-hist__item', open: open ? true : null },
+    h('summary', null,
+      h('span', { class: 'soap-hist__when' }, when),
+      h('span', { class: 'soap-hist__meta' }, [who, (v.services || []).join(', ')].filter(Boolean).join(' · ')),
+      v.approved ? null : h('span', { class: 'mini' }, 'Menunggu approve')),
+    ...SOAP_PARTS.map((p) => h('div', { class: 'visit__ro-part' }, h('h3', null, `${p.key.toUpperCase()} · ${p.label}`), h('p', null, v.soap?.[p.key] || '-'))));
+}
+
+function soapHistoryBox(sid, signal, ctx, { collapsed = false } = {}) {
+  const title = h('h2', { class: 'visit__title' }, 'Riwayat SOAP customer');
+  const body = h('div', { class: 'soap-hist__body' }, h('p', { class: 'muted', role: 'status' }, 'Memuat riwayat SOAP…'));
+  const box = collapsed
+    ? h('details', { class: 'soap-hist soap-hist--collapsed' }, h('summary', null, title), body)
+    : h('section', { class: 'soap-hist', 'aria-label': 'Riwayat SOAP customer' }, title, body);
+  api(`/api/my/schedules/${sid}/soap-history`, { signal }).then(({ visits, total }) => {
+    if (!ctx.isCurrent()) return;
+    title.textContent = `Riwayat SOAP customer (${total})`;
+    if (!visits.length) {
+      body.replaceChildren(h('p', { class: 'muted' }, 'Belum ada riwayat SOAP. Ini kunjungan pertama customer yang tercatat.'));
+      return;
+    }
+    body.replaceChildren(
+      h('p', { class: 'muted soap-hist__hint' }, 'SOAP kunjungan sebelumnya, termasuk dari terapis lain. Terbaru di atas; ketuk untuk membuka.'),
+      ...visits.map((v, i) => soapHistoryItem(v, i === 0 && !collapsed)),
+      total > visits.length ? h('p', { class: 'muted' }, `Menampilkan ${visits.length} kunjungan terbaru dari ${total}.`) : null);
+  }).catch((e) => {
+    if (e.aborted || !ctx.isCurrent()) return;
+    body.replaceChildren(h('p', { class: 'error' }, `Riwayat SOAP belum bisa dimuat: ${e.message}`));
+  });
+  return box;
 }
 
 function soapReadOnly(schedule) {

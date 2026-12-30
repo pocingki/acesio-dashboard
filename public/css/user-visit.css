@@ -40,3 +40,14 @@
   .visit__actions .btn { width: 100%; }
 }
 
+/* Riwayat SOAP customer (kunjungan sebelumnya) di layar melayani dan form SOAP */
+.soap-hist { background: #fff; border: 1.5px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+.soap-hist > summary { cursor: pointer; list-style: revert; }
+.soap-hist > summary .visit__title { display: inline; }
+.soap-hist__body { margin-top: 8px; }
+.soap-hist__hint { margin: 0 0 8px; font-size: 13.5px; }
+.soap-hist__item { border-top: 1px solid var(--line); padding: 10px 0; }
+.soap-hist__item:first-of-type { border-top: 0; }
+.soap-hist__item > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.soap-hist__when { font-weight: 700; }
+.soap-hist__meta { color: var(--muted, #5b6475); font-size: 13.5px; }
