@@ -9,6 +9,7 @@ import { receiveIncoming } from '../incoming.js';
 import { PHONE_MATCH, phoneMatchArgs } from '../customers.js';
 import { slotsFor } from '../booking.js';
 import { botKeyHash } from '../integration.js';
+import { ymd } from '../clock.js';
 import { add } from './index.js';
 
 // ----- autentikasi API key -----
@@ -130,6 +131,25 @@ add('GET', '/api/bot/customers/:id/history', 'bot', bot(({ params }) => {
     FROM records r JOIN services s ON s.id = r.service_id JOIN users u ON u.id = r.user_id
     WHERE r.customer_id = ? ORDER BY r.id DESC LIMIT 100`).all(c.id);
   return { customer: botCustomer(c), history };
+}));
+
+// Jadwal mendatang (status baru, hari ini atau setelahnya) untuk nomor WhatsApp customer: dipakai WA-AMN untuk
+// "Kirim pengingat jadwal". Tanpa nama terapis, No RM, atau catatan medis.
+add('GET', '/api/bot/upcoming-schedules', 'bot', bot(({ query }) => {
+  const phone = normalizePhone(query.phone);
+  if (!phone) throw new HttpError(400, 'Isi ?phone=... (nomor WhatsApp customer)');
+  const rows = db.prepare(`SELECT s.id, s.day, s.start_time, s.end_time, c.name AS customer,
+      (SELECT group_concat(name, ', ') FROM (SELECT sv.name FROM schedule_services ss JOIN services sv ON sv.id = ss.service_id
+        WHERE ss.schedule_id = s.id ORDER BY sv.position)) AS services
+    FROM schedules s JOIN customers c ON c.id = s.customer_id
+    WHERE s.status = 'baru' AND s.day >= ? AND s.customer_id IN (SELECT id FROM customers WHERE ${PHONE_MATCH})
+    ORDER BY s.day, s.start_time, s.id LIMIT 10`).all(ymd(), ...phoneMatchArgs(phone));
+  return {
+    schedules: rows.map((r) => ({
+      id: r.id, day: r.day, start_time: String(r.start_time).slice(0, 5), end_time: String(r.end_time || '').slice(0, 5),
+      customer: r.customer || '', services: r.services || '',
+    })),
+  };
 }));
 
 add('POST', '/api/bot/incoming-leads', 'bot', bot(({ body }) => receiveIncoming(body)));
