@@ -157,6 +157,9 @@ test('lewat 24 jam (WINDOW_CLOSED): tidak dikirim, gagal tetap, staf diminta hub
   const sid = r.json.schedule.id;
   const failed = await waitFor(async () => { const d = await detail(sid); return d.forms.feedback?.send_status === 'gagal' && d; });
   assert.match(failed.forms.feedback.send_error, /Hubungi customer manual/);
+  const st = (await call('/api/sv/integration', undefined, sv)).json;
+  assert.equal(st.status, 'on', 'lewat 24 jam bukan gangguan integrasi');
+  assert.equal(st.stats.failed, 0);
   const notif = (await call('/api/my/notifications')).json;
   assert.ok((notif.notifications || notif.items || []).some((x) => /hubungi customer manual/.test(x.title)));
   const lead = (await call('/api/staff/incoming-leads')).json.leads.find((l) => l.id === id);

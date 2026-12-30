@@ -333,6 +333,10 @@ export function enqueueFormMessage({ linkId, customerId, name, phone, day, kind 
   }
 }
 
+// Konfirmasi jadwal yang ditolak karena customer > 24 jam tidak chat bukan gangguan integrasi: tetap "gagal" di
+// jadwalnya (staf menghubungi manual), tetapi tidak membuat status integrasi "Perlu perhatian" dan tidak dikirim ulang.
+export const WINDOW_MSG = 'Lewat 24 jam sejak pesan terakhir customer, jadi tidak dikirim (agar tidak berbayar).';
+const REAL_FAILED = "status = 'failed' AND NOT (kind = 'form' AND last_error LIKE 'Lewat 24 jam%')";
 const LINK_STATUS = { pending: 'antre', sent: 'terkirim', failed: 'gagal', skipped: 'dilewati' };
 // Salin status antrean ke link form (dashboard membaca dari link). via = 'text' | 'template' dari WA-AMN.
 function syncFormLink(row, via = '') {
@@ -401,7 +405,10 @@ async function deliver(row, cfg, S) {
     if (d.auth) write({ last_error: d.msg });
     const attempts = row.attempts + 1;
     const windowClosed = row.kind === 'form' && res.json?.code === 'WINDOW_CLOSED';
-    if (windowClosed) d.msg = 'Lewat 24 jam sejak pesan terakhir customer, jadi tidak dikirim (agar tidak berbayar). Hubungi customer manual.';
+    if (windowClosed) {
+      d.msg = `${WINDOW_MSG} ${res.json?.admin_reminded ? 'Chat sudah ditandai Perlu perhatian di WA-AMN: hubungi customer manual atau kirim pengingat jadwal dari sana.' : 'Hubungi customer manual.'}`;
+      d.perm = true;
+    }
     if (d.perm || attempts > RETRY_DELAYS_SEC.length) {
       db.prepare("UPDATE integration_outbox SET status = 'failed', attempts = ?, last_error = ? WHERE id = ?").run(attempts, d.msg, row.id);
       if (windowClosed) {
@@ -470,8 +477,8 @@ export function stopWorker() {
 }
 
 export function retryFailed() {
-  const ids = db.prepare("SELECT id, kind, link_id FROM integration_outbox WHERE status = 'failed'").all();
-  const r = db.prepare("UPDATE integration_outbox SET status = 'pending', attempts = 0, next_at = 0, last_error = '' WHERE status = 'failed'").run();
+  const ids = db.prepare(`SELECT id, kind, link_id FROM integration_outbox WHERE ${REAL_FAILED}`).all();
+  const r = db.prepare(`UPDATE integration_outbox SET status = 'pending', attempts = 0, next_at = 0, last_error = '' WHERE ${REAL_FAILED}`).run();
   for (const row of ids) syncFormLink(row);
   if (r.changes) kick();
   return Number(r.changes);
@@ -522,7 +529,7 @@ export function state() {
   const day = new Date(Date.now() - 86_400_000).toISOString();
   const stats = {
     pending: n("SELECT COUNT(*) AS n FROM integration_outbox WHERE status = 'pending'"),
-    failed: n("SELECT COUNT(*) AS n FROM integration_outbox WHERE status = 'failed'"),
+    failed: n(`SELECT COUNT(*) AS n FROM integration_outbox WHERE ${REAL_FAILED}`),
     sent_24h: n("SELECT COUNT(*) AS n FROM integration_outbox WHERE status = 'sent' AND sent_at >= ?", day),
     last_ok_at: S.last_ok_at || '',
   };
