@@ -90,7 +90,7 @@ function mineFilter(userId, query) {
   if (q) {
     const conds = ["c.name LIKE ? ESCAPE '\\'", "c.rm_no LIKE ? ESCAPE '\\'", "s.name LIKE ? ESCAPE '\\'"];
     const qa = [likePattern(q), likePattern(q), likePattern(q)];
-    for (const p of phonePatterns(q)) { conds.push("c.phone LIKE ? ESCAPE '\\'"); qa.push(likePattern(p)); }
+    for (const p of phonePatterns(q)) { conds.push("c.phone LIKE ? ESCAPE '\\'", "c.phone_alt LIKE ? ESCAPE '\\'"); qa.push(likePattern(p), likePattern(p)); }
     where.push(`(${conds.join(' OR ')})`);
     args.push(...qa);
   }

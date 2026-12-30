@@ -8,6 +8,17 @@ export const CUSTOMER_HEADERS = ['No', 'No RM', 'Reimburse', 'Nama', 'Jenis Kela
 export const GENDER_LABEL = { L: 'Laki-laki', P: 'Perempuan', '': '' };
 
 const nowIso = () => new Date().toISOString();
+
+// ---- Nomor WA lebih dari satu ----
+// Satu sel/kolom "No WA" boleh berisi beberapa nomor, dipisah koma, titik koma, garis miring, baris baru, atau kata "atau"/"dan".
+// Spasi dan tanda hubung TIDAK memisah (bagian dari penulisan nomor: "0812-3456-7890", "+62 812 3456 7890").
+export const PHONE_MAX = 5;
+export const splitPhones = (v) => String(v ?? '').split(/[,;/|\n]+|\s+(?:atau|dan|&)\s+/i).map((x) => x.trim()).filter(Boolean);
+/** Semua nomor customer (utama dulu) sebagai daftar angka kanonik. */
+export const phonesOf = (c) => [c?.phone, ...String(c?.phone_alt || '').split(',')].map((x) => String(x || '').trim()).filter(Boolean);
+/** Potongan SQL pencocokan nomor (utama atau tambahan) + argumennya. `p` = angka kanonik. */
+export const PHONE_MATCH = "(phone = ? OR (',' || phone_alt || ',') LIKE ?)";
+export const phoneMatchArgs = (p) => [p, `%,${p},%`];
 const squash = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 // SOAP boleh beberapa baris: pindah baris dipertahankan, spasi berlebih dan karakter kontrol dibuang.
 export const MEDICAL_NOTE_MAX = 2000;
@@ -80,9 +91,16 @@ export function cleanCustomer(raw) {
   if (gender === null) warnings.push(`Jenis Kelamin “${squash(raw.gender, 20)}” tidak dikenali (pakai L/P atau Laki-laki/Perempuan)`);
   const birth = parseBirthDate(raw.birth_date);
   if (birth === null) warnings.push(`Tgl Lahir “${squash(raw.birth_date, 20)}” tidak dikenali (pakai format 31/12/1990)`);
-  const phoneRaw = String(raw.phone ?? '').trim();
-  const phone = phoneRaw ? normalizePhone(phoneRaw) : '';
-  if (phoneRaw && !phone) warnings.push(`No WA “${squash(phoneRaw, 20)}” tidak valid`);
+  // Nomor pertama yang valid = nomor utama; sisanya nomor tambahan. Nomor ganda dibuang, lebih dari PHONE_MAX diberi peringatan.
+  const phones = [];
+  for (const one of [...splitPhones(raw.phone), ...splitPhones(raw.phone_alt)]) {
+    const p = normalizePhone(one);
+    if (!p) warnings.push(`No WA “${squash(one, 20)}” tidak valid`);
+    else if (!phones.includes(p)) phones.push(p);
+  }
+  if (phones.length > PHONE_MAX) warnings.push(`No WA maksimal ${PHONE_MAX} nomor; sisanya diabaikan`);
+  const phone = phones[0] || '';
+  const phoneAlt = phones.slice(1, PHONE_MAX).join(',');
 
   return {
     value: {
@@ -91,7 +109,8 @@ export function cleanCustomer(raw) {
       name,
       gender: gender || '',
       birth_date: birth || '',
-      phone: phone || '',
+      phone,
+      phone_alt: phoneAlt,
       occupation: squash(raw.occupation, 100),
       domicile: squash(raw.domicile, 150),
       month: squash(raw.month, 40),
@@ -105,7 +124,7 @@ export function cleanCustomer(raw) {
   };
 }
 
-export const CUSTOMER_FIELDS = ['rm_no', 'reimburse', 'name', 'gender', 'birth_date', 'phone', 'occupation', 'domicile', 'month', 'reference', 'medical_note', 'note'];
+export const CUSTOMER_FIELDS = ['rm_no', 'reimburse', 'name', 'gender', 'birth_date', 'phone', 'phone_alt', 'occupation', 'domicile', 'month', 'reference', 'medical_note', 'note'];
 const FIELDS = CUSTOMER_FIELDS;
 
 export function insertCustomer(v, origin) {
@@ -149,7 +168,9 @@ const HEADER_ALIASES = {
   name: ['nama', 'namacustomer', 'namapasien', 'namalengkap'],
   gender: ['jeniskelamin', 'jk', 'gender', 'kelamin'],
   birth_date: ['tgllahir', 'tanggallahir', 'ttl'],
-  phone: ['nowa', 'nomorwa', 'wa', 'whatsapp', 'nowhatsapp', 'nohp', 'telepon', 'notelp'],
+  phone: ['nowa', 'nomorwa', 'wa', 'whatsapp', 'nowhatsapp', 'nohp', 'telepon', 'notelp', 'nowa1', 'nohp1'],
+  // Kolom terpisah untuk nomor lain (opsional; boleh juga semua nomor di kolom No WA dipisah koma).
+  phone_alt: ['nowa2', 'nowalain', 'nowatambahan', 'nomorwalain', 'nomorlain', 'nohp2', 'nohplain', 'wa2', 'notelp2'],
   occupation: ['pekerjaan', 'profesi'],
   domicile: ['domisili', 'alamat', 'kota'],
   month: ['bulan'],
@@ -213,6 +234,8 @@ export function importCustomers(format, content) {
         const cur = db.prepare('SELECT * FROM customers WHERE id = ?').get(existing.id);
         const merged = {};
         for (const f of FIELDS) merged[f] = value[f] !== '' ? value[f] : cur[f];
+        // No WA terisi = daftar nomor diganti utuh (utama + tambahan), bukan dicampur dengan nomor lama.
+        if (value.phone) merged.phone_alt = value.phone_alt;
         updateCustomer(existing.id, merged);
         result.updated++;
       } else {
@@ -231,5 +254,5 @@ export function importCustomers(format, content) {
 
 // Baris ekspor mengikuti urutan CUSTOMER_HEADERS; `no` = nomor urut tampil.
 export const customerExportRow = (c, no) => [
-  no, c.rm_no || '', c.reimburse, c.name, GENDER_LABEL[c.gender] || '', displayDate(c.birth_date), c.phone, c.occupation, c.domicile, c.month, c.reference, c.medical_note || '', c.note || '',
+  no, c.rm_no || '', c.reimburse, c.name, GENDER_LABEL[c.gender] || '', displayDate(c.birth_date), phonesOf(c).join(', '), c.occupation, c.domicile, c.month, c.reference, c.medical_note || '', c.note || '',
 ];

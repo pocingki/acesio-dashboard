@@ -3,6 +3,11 @@ import {
   h, icon, toast, fmtDate, fmtDay, fmtPhone, fmtNum, fmtBirth, GENDER_LABEL, openModal, emptyState, field, debounce, confirmDialog, todayInTz,
 } from './ui.js';
 
+// Semua nomor WA customer: utama dulu, lalu nomor tambahan (phone_alt = angka dipisah koma).
+export const phonesOf = (c) => [c?.phone, ...String(c?.phone_alt || '').split(',')].map((x) => String(x || '').trim()).filter(Boolean);
+const phonesText = (c) => phonesOf(c).map(fmtPhone).join(' / ');
+const PHONE_MAX = 5;
+
 const HEADERS = ['No', 'No RM', 'Reimburse', 'Nama', 'Jenis Kelamin', 'Tgl Lahir', 'No WA', 'Pekerjaan', 'Domisili', 'Bulan', 'Referensi', 'SOAP', 'Catatan'];
 const dash = (v) => (v ? v : h('span', { class: 'muted' }, '–'));
 const isAbort = (e) => e?.name === 'AbortError';
@@ -292,7 +297,7 @@ export function customersView(main, user, ctx = NO_CTX) {
             h('td', { 'data-label': 'Nama' }, h('b', null, c.name), c.origin === 'baru' ? h('small', null, h('span', { class: 'pill pill--emp-part_time', title: 'Ditambahkan setelah data awal' }, 'Customer baru')) : null),
             h('td', { class: 'nowrap', 'data-label': 'Jenis Kelamin' }, dash(GENDER_LABEL[c.gender])),
             h('td', { class: 'nowrap', 'data-label': 'Tgl Lahir' }, dash(fmtBirth(c.birth_date))),
-            h('td', { class: 'nowrap', 'data-label': 'No WA' }, dash(c.phone ? fmtPhone(c.phone) : '')),
+            h('td', { class: 'nowrap', 'data-label': 'No WA' }, dash(phonesText(c))),
             h('td', { 'data-label': 'Pekerjaan' }, dash(c.occupation)),
             h('td', { 'data-label': 'Domisili' }, dash(c.domicile)),
             h('td', { 'data-label': 'Bulan' }, dash(c.month)),
@@ -351,7 +356,7 @@ async function openVisits(c, ctx = NO_CTX) {
     content.replaceChildren(
       consentsSection(consents),
       h('h3', { class: 'sch-sub' }, 'Riwayat terapi'),
-      h('p', { class: 'muted' }, `No RM ${c.rm_no || '–'}${c.phone ? ` · ${fmtPhone(c.phone)}` : ''} · ${fmtNum(visits.length)} kali terapi`),
+      h('p', { class: 'muted' }, `No RM ${c.rm_no || '–'}${c.phone ? ` · ${phonesText(c)}` : ''} · ${fmtNum(visits.length)} kali terapi`),
       ...(visits.length ? visits.map((v) => h('div', { class: 'visit' },
         h('b', null, fmtDate(v.created_at)),
         h('div', { class: 'muted' }, `${v.services.join(', ')} · oleh ${v.therapist}`),
@@ -378,7 +383,33 @@ function openCustomerForm(c, onSaved) {
   const gender = h('select', { class: 'input select', id: 'cf-gender' },
     [['', 'Belum diisi'], ['L', 'Laki-laki'], ['P', 'Perempuan']].map(([v, l]) => h('option', { value: v, selected: (c?.gender || '') === v ? true : null }, l)));
   const birth = h('input', { class: 'input', id: 'cf-birth', type: 'date', value: c?.birth_date || '' });
-  const phone = h('input', { class: 'input', id: 'cf-phone', type: 'tel', inputmode: 'tel', value: c?.phone || '', placeholder: '0812 3456 7890', autocomplete: 'off' });
+  // No WA: bisa lebih dari satu. Isian pertama = nomor utama (tujuan pesan WhatsApp otomatis).
+  const phoneList = h('div', { class: 'phone-list' });
+  const addPhoneBtn = h('button', { class: 'btn btn--ghost btn--sm', type: 'button' }, '+ Tambah nomor');
+  const phoneInputs = () => [...phoneList.querySelectorAll('input')];
+  const syncPhones = () => {
+    phoneInputs().forEach((el, i) => {
+      el.id = i ? `cf-phone-${i + 1}` : 'cf-phone';
+      el.setAttribute('aria-label', i ? `No WA tambahan ${i}` : 'No WA utama');
+      el.placeholder = i ? 'Nomor lain' : '0812 3456 7890';
+    });
+    addPhoneBtn.hidden = phoneInputs().length >= PHONE_MAX;
+  };
+  const addPhone = (value = '', focus = false) => {
+    const input = h('input', { class: 'input', type: 'tel', inputmode: 'tel', value, autocomplete: 'off' });
+    const del = h('button', { class: 'btn btn--ghost btn--sm', type: 'button', 'aria-label': 'Hapus nomor ini' }, 'Hapus');
+    const row = h('div', { class: 'phone-row' }, input, del);
+    del.addEventListener('click', () => {
+      if (phoneInputs().length > 1) row.remove(); else input.value = '';
+      syncPhones();
+    });
+    phoneList.append(row);
+    syncPhones();
+    if (focus) input.focus();
+  };
+  (phonesOf(c).length ? phonesOf(c) : ['']).forEach((p) => addPhone(p));
+  addPhoneBtn.addEventListener('click', () => addPhone('', true));
+  const phone = h('div', { role: 'group', 'aria-label': 'No WA' }, phoneList, addPhoneBtn);
   const occupation = text('cf-job', c?.occupation, { maxlength: '100' });
   const domicile = text('cf-dom', c?.domicile, { maxlength: '150' });
   const month = text('cf-month', c?.month, { maxlength: '40' });
@@ -411,7 +442,7 @@ function openCustomerForm(c, onSaved) {
       field('Reimburse', reimburse, 'Contoh: Ya, Tidak, atau nama asuransi.'),
       field('Jenis Kelamin', gender),
       field('Tgl Lahir', birth),
-      field('No WA', phone),
+      h('div', { class: 'form-grid__full' }, field('No WA', phone, 'Bisa lebih dari satu nomor. Nomor pertama = nomor utama untuk pesan WhatsApp otomatis.')),
       field('Pekerjaan', occupation),
       field('Domisili', domicile),
       field('Bulan', month, 'Contoh: Oktober 2026.'),
@@ -433,7 +464,8 @@ function openCustomerForm(c, onSaved) {
     if (!name.value.trim()) { err.textContent = 'Nama wajib diisi.'; flag(name, true); name.focus(); return; }
     save.disabled = true;
     const body = {
-      rm_no: rm.value, name: name.value, reimburse: reimburse.value, gender: gender.value, birth_date: birth.value, phone: phone.value,
+      rm_no: rm.value, name: name.value, reimburse: reimburse.value, gender: gender.value, birth_date: birth.value,
+      phone: phoneInputs().map((el) => el.value.trim()).filter(Boolean).join(', '), phone_alt: '',
       occupation: occupation.value, domicile: domicile.value, month: month.value, reference: reference.value, medical_note: medical.value, note: note.value,
     };
     try {
@@ -502,7 +534,8 @@ function openImport(onDone) {
     h('ul', { class: 'imp-notes' },
       h('li', null, 'Kolom ', h('b', null, 'No RM'), ' dan ', h('b', null, 'Nama'), ' wajib terisi. Kolom lain boleh kosong. Kolom No diabaikan (nomor dibuat otomatis).'),
       h('li', null, 'No RM yang sudah ada akan diperbarui; yang belum ada ditambahkan. Sel kosong tidak menghapus data lama.'),
-      h('li', null, 'Jenis Kelamin: L/P atau Laki-laki/Perempuan. Tgl Lahir: 31/12/1990.')),
+      h('li', null, 'Jenis Kelamin: L/P atau Laki-laki/Perempuan. Tgl Lahir: 31/12/1990.'),
+      h('li', null, 'No WA lebih dari satu: tulis di sel yang sama dipisah koma atau garis miring, mis. ', h('b', null, '0812 3456 7890, 0857 1111 2222'), '. Nomor pertama = nomor utama. Bisa juga memakai kolom tambahan ', h('b', null, 'No WA 2'), '. Maksimal 5 nomor.')),
     h('div', { class: 'toolbar mb' }, h('span', { class: 'label' }, 'Template kosong'),
       downloadButton('CSV', () => ({ url: '/api/staff/customers/template?format=csv', filename: 'template-data-customer.csv' })),
       downloadButton('Excel', () => ({ url: '/api/staff/customers/template?format=xlsx', filename: 'template-data-customer.xlsx' }))),

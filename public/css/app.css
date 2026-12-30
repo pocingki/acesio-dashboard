@@ -438,6 +438,9 @@ td small { display: block; color: var(--muted); }
 .tbl-rm { min-width: 1560px; }
 .tbl-rm .cell-note { min-width: 240px; max-width: 360px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .form-grid__full { grid-column: 1 / -1; }
+/* No WA lebih dari satu: satu baris per nomor + tombol hapus */
+.phone-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.phone-row .input { flex: 1; min-width: 0; }
 .textarea { height: auto; min-height: 96px; padding: 10px 14px; line-height: 1.45; resize: vertical; font: inherit; }
 .tbl-rm th, .tbl-rm td { padding: 11px 12px; font-size: 14px; vertical-align: top; }
 /* Tabel customer: area gulir sendiri (vertikal + horizontal). Header menempel di atas

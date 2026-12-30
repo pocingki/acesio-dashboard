@@ -2,7 +2,7 @@
 // Customer baru dibuat saat staf menerima, atau dihubungkan ke customer yang nomornya sudah ada.
 import { db, tx } from './db.js';
 import { HttpError, normalizePhone, cleanName } from './util.js';
-import { cleanCustomer, insertCustomer, findByRm, nextRmNo, parseGender, parseBirthDate, MEDICAL_NOTE_MAX } from './customers.js';
+import { cleanCustomer, insertCustomer, findByRm, nextRmNo, parseGender, parseBirthDate, MEDICAL_NOTE_MAX, PHONE_MATCH, phoneMatchArgs } from './customers.js';
 import { createSchedule } from './schedules.js';
 import { notifyStaff } from './notifications.js';
 import { bookingOf, workerBusy, bookingConfig } from './booking.js';
@@ -157,7 +157,8 @@ export function acceptIncoming(id, user, rawRm = '', sched = null, ip = '') {
     let rm = '';
     let linked = false;
     if (row.phone) {
-      const found = db.prepare('SELECT id, rm_no FROM customers WHERE phone = ? ORDER BY id LIMIT 1').get(row.phone);
+      // Cocokkan ke nomor utama atau nomor tambahan; nomor utama didahulukan.
+      const found = db.prepare(`SELECT id, rm_no FROM customers WHERE ${PHONE_MATCH} ORDER BY (phone = ?) DESC, id LIMIT 1`).get(...phoneMatchArgs(row.phone), row.phone);
       if (found) {
         customerId = found.id;
         rm = found.rm_no || '';

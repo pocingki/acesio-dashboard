@@ -2,7 +2,7 @@ import { db, tx } from '../db.js';
 import { HttpError, likePattern } from '../util.js';
 import { sendExport, stamp } from './helpers.js';
 import {
-  CUSTOMER_HEADERS, CUSTOMER_FIELDS as FIELDS, cleanCustomer, insertCustomer, updateCustomer, findByRm, nextRmNo, importCustomers, customerExportRow,
+  CUSTOMER_HEADERS, CUSTOMER_FIELDS as FIELDS, splitPhones, cleanCustomer, insertCustomer, updateCustomer, findByRm, nextRmNo, importCustomers, customerExportRow,
 } from '../customers.js';
 import { logAudit } from '../audit.js';
 import { clientIp } from '../auth.js';
@@ -11,7 +11,7 @@ import { add, LIMITS } from './index.js';
 import { parseId, readFormat, cleanQ, phonePatterns } from './history.js';
 import { listPending, acceptIncoming, rejectIncoming, scheduleFromBody } from '../incoming.js';
 
-const CUSTOMER_COLS = 'c.id, c.rm_no, c.reimburse, c.name, c.gender, c.birth_date, c.phone, c.occupation, c.domicile, c.month, c.reference, c.medical_note, c.note, c.origin';
+const CUSTOMER_COLS = 'c.id, c.rm_no, c.reimburse, c.name, c.gender, c.birth_date, c.phone, c.phone_alt, c.occupation, c.domicile, c.month, c.reference, c.medical_note, c.note, c.origin';
 const SEARCH_COLS = ['c.rm_no', 'c.name', 'c.reimburse', 'c.occupation', 'c.domicile', 'c.month', 'c.reference', 'c.medical_note', 'c.note'];
 const PAGE_SIZE = 50;
 const WIDTHS = [6, 16, 14, 28, 15, 13, 18, 20, 20, 14, 22, 50, 50];
@@ -38,7 +38,7 @@ function customerFilter(query) {
   if (!q) return { where: '', args: [] };
   const conds = SEARCH_COLS.map((col) => `${col} LIKE ? ESCAPE '\\'`);
   const args = SEARCH_COLS.map(() => likePattern(q));
-  for (const p of phonePatterns(q)) { conds.push("c.phone LIKE ? ESCAPE '\\'"); args.push(likePattern(p)); }
+  for (const p of phonePatterns(q)) { conds.push("c.phone LIKE ? ESCAPE '\\'", "c.phone_alt LIKE ? ESCAPE '\\'"); args.push(likePattern(p), likePattern(p)); }
   return { where: `WHERE (${conds.join(' OR ')})`, args };
 }
 
@@ -106,7 +106,7 @@ add('POST', '/api/staff/customers/import', 'staff', ({ req, user, body }) => {
 const customerBody = (body) => {
   const { value, warnings } = cleanCustomer({
     rm_no: body.rm_no, reimburse: body.reimburse, name: body.name, gender: body.gender, birth_date: body.birth_date,
-    phone: body.phone, occupation: body.occupation, domicile: body.domicile, month: body.month, reference: body.reference,
+    phone: body.phone, phone_alt: body.phone_alt, occupation: body.occupation, domicile: body.domicile, month: body.month, reference: body.reference,
     medical_note: body.medical_note, note: body.note,
   });
   if (warnings.length) throw new HttpError(400, warnings[0]);
@@ -169,6 +169,10 @@ add('PATCH', '/api/staff/customers/:id', 'staff', ({ req, user, params, body }) 
   if (!before) throw new HttpError(404, 'Customer tidak ditemukan');
   const value = customerBody(body);
   if (body.note === undefined) value.note = before.note || ''; // klien lama tanpa kolom Catatan tidak menghapusnya
+  // Klien lama (tanpa phone_alt, satu nomor di phone) tidak menghapus nomor tambahan; nomor yang kini jadi utama dibuang dari tambahan.
+  if (body.phone_alt === undefined && splitPhones(body.phone).length <= 1) {
+    value.phone_alt = String(before.phone_alt || '').split(',').filter((p) => p && p !== value.phone).join(',');
+  }
   orConflict(() => tx(() => {
     if (db.prepare('SELECT 1 FROM customers WHERE rm_no = ? AND id <> ?').get(value.rm_no, id)) throw new HttpError(409, DUP_RM);
     updateCustomer(id, value);

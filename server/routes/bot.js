@@ -6,6 +6,7 @@ import { clientIp } from '../auth.js';
 import { createLimiter } from '../ratelimit.js';
 import { HttpError, normalizePhone, likePattern } from '../util.js';
 import { receiveIncoming } from '../incoming.js';
+import { PHONE_MATCH, phoneMatchArgs } from '../customers.js';
 import { slotsFor } from '../booking.js';
 import { botKeyHash } from '../integration.js';
 import { add } from './index.js';
@@ -74,7 +75,7 @@ add('GET', '/api/bot/customers', 'bot', bot(({ query }) => {
   const cols = 'SELECT id, rm_no, name, phone FROM customers';
   let rows;
   if (rm) rows = db.prepare(`${cols} WHERE rm_no = ? LIMIT 1`).all(rm);
-  else if (phone) rows = db.prepare(`${cols} WHERE phone = ? ORDER BY name LIMIT 20`).all(phone);
+  else if (phone) rows = db.prepare(`${cols} WHERE ${PHONE_MATCH} ORDER BY name LIMIT 20`).all(...phoneMatchArgs(phone));
   else if (q.length >= 2) rows = db.prepare(`${cols} WHERE name LIKE ? ESCAPE '\\' ORDER BY name LIMIT 20`).all(likePattern(q));
   else throw new HttpError(400, 'Isi ?rm=... , ?phone=... atau ?q=... (minimal 2 huruf)');
   return { customers: rows.map(botCustomer) };
@@ -115,7 +116,7 @@ add('GET', '/api/bot/incoming-leads/status', 'bot', bot(({ query }) => {
 add('GET', '/api/bot/customer-form', 'bot', bot(({ query }) => {
   const phone = normalizePhone(query.phone);
   if (!phone) throw new HttpError(400, 'Isi ?phone=... (nomor WhatsApp customer)');
-  const c = db.prepare('SELECT id, name, gender, birth_date, occupation, domicile, reference, month FROM customers WHERE phone = ? ORDER BY id LIMIT 1').get(phone);
+  const c = db.prepare(`SELECT id, name, gender, birth_date, occupation, domicile, reference, month FROM customers WHERE ${PHONE_MATCH} ORDER BY (phone = ?) DESC, id LIMIT 1`).get(...phoneMatchArgs(phone), phone);
   const values = c ? { name: c.name || '', gender: c.gender || '', birth_date: c.birth_date || '', occupation: c.occupation || '', domicile: c.domicile || '', reference: c.reference || '', month: c.month || '' } : {};
   const missing = FORM_FIELDS.filter((f) => !c || !String(values[f.id] ?? '').trim()).map((f) => f.id);
   return { fields: FORM_FIELDS, exists: !!c, customer_id: c ? c.id : null, values, missing };

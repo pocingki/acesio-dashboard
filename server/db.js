@@ -194,6 +194,12 @@ if (!db.prepare("SELECT 1 FROM pragma_table_info('customers') WHERE name = 'note
   db.exec("ALTER TABLE customers ADD COLUMN note TEXT NOT NULL DEFAULT ''");
 }
 
+// Nomor WA tambahan (customer bisa punya lebih dari satu nomor). phone = nomor utama (tujuan kirim WA);
+// phone_alt = nomor lain, angka kanonik dipisah koma tanpa spasi (mis. "6281...,6285..."). Aman dijalankan berulang.
+if (!db.prepare("SELECT 1 FROM pragma_table_info('customers') WHERE name = 'phone_alt'").get()) {
+  db.exec("ALTER TABLE customers ADD COLUMN phone_alt TEXT NOT NULL DEFAULT ''");
+}
+
 // Migrasi ke versi 4. Nomor versi hanya dinaikkan, tidak pernah diturunkan, dan hanya setelah
 // tabel berhasil dibuat di dalam transaksi yang sama (DB dari versi lebih baru tidak disentuh).
 if (db.prepare('PRAGMA user_version').get().user_version < SCHEMA_VERSION) {
