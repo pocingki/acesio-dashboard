@@ -116,6 +116,17 @@ export function scheduleView(main, user, ctx, { goTo } = {}) {
   const toIn = h('input', { class: 'input', type: 'date', id: 'us-to', onchange: () => fromInputs() });
   const rangeMsg = h('p', { class: 'error us-range-msg', role: 'alert' });
   const body = h('div', { class: 'us-body', 'aria-live': 'polite' });
+  // Libur/cuti saya (Jadwal Bulanan Terapis, diatur admin/supervisor): tampil bila ada libur mulai hari ini.
+  const leaveLine = h('p', { class: 'us-sum', role: 'status', hidden: true });
+  async function loadLeaves() {
+    try {
+      const { leaves } = await api('/api/my/leaves', { signal });
+      if (!leaves?.length) return;
+      const shown = leaves.slice(0, 5).map((l) => `${fmtLongDay(l.day)}${l.kind === 'cuti' ? ' (cuti)' : ''}`).join('; ');
+      leaveLine.textContent = `Libur/cuti Anda: ${shown}${leaves.length > 5 ? ` dan ${leaves.length - 5} hari lainnya` : ''}.`;
+      leaveLine.hidden = false;
+    } catch { /* info tambahan saja: gagal dimuat tidak mengganggu jadwal */ }
+  }
 
   const filters = h('div', { class: 'us-filters' },
     h('div', { class: 'us-quicks', role: 'group', 'aria-label': 'Pilih rentang cepat' }, quickBtns),
@@ -129,8 +140,10 @@ export function scheduleView(main, user, ctx, { goTo } = {}) {
       title,
       h('div', { class: 'us-headrow' }, prev, dayLine, next),
       sumLine),
+    leaveLine,
     filters,
     body));
+  loadLeaves();
 
   function paintControls() {
     const kind = activeQuick(range, today);

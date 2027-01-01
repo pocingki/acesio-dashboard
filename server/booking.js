@@ -3,6 +3,7 @@
 import { db } from './db.js';
 import { HttpError } from './util.js';
 import { slotPassed, ymd } from './clock.js';
+import { leaveUserIdsOn } from './leaves.js';
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const HM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -59,7 +60,11 @@ export function bookingOf(rawJson) {
   return { day, time, service_names: names, service_ids };
 }
 
-const activeWorkers = () => db.prepare("SELECT id FROM users WHERE role = 'user' AND active = 1").all().map((r) => r.id);
+// Petugas aktif yang tidak libur pada hari itu.
+const activeWorkers = (day) => {
+  const off = leaveUserIdsOn(day);
+  return db.prepare("SELECT id FROM users WHERE role = 'user' AND active = 1").all().map((r) => r.id).filter((id) => !off.has(id));
+};
 
 // Jadwal petugas yang masih berlaku pada hari itu. Tanpa jam selesai dianggap memakai satu langkah slot.
 function busyRanges(day, step) {
@@ -81,7 +86,7 @@ export function workerBusy(userId, day, startHm, endHm = '', step = bookingConfi
 export function slotsFor(day) {
   if (!validDay(day)) throw new HttpError(400, 'Isi ?date=YYYY-MM-DD');
   const cfg = bookingConfig();
-  const workers = activeWorkers();
+  const workers = activeWorkers(day);
   const busy = busyRanges(day, cfg.step);
   const slots = [];
   for (let m = toMin(cfg.from); m < toMin(cfg.to); m += cfg.step) {

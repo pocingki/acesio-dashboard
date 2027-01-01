@@ -16,6 +16,7 @@ export const ACTION_LABEL = {
   'account.update': ['Ubah akun', ''],
   'account.delete': ['Hapus akun', 'late'],
   'schedule.delete': ['Hapus tugas', 'late'],
+  'leave.month': ['Ubah jadwal bulanan terapis', ''],
   'service.update': ['Ubah layanan', ''],
   'service.create': ['Tambah layanan', 'ok'],
   'service.delete': ['Hapus layanan', 'late'],

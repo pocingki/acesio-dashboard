@@ -274,6 +274,11 @@ function describe(row, d, L) {
         ],
       };
     }
+    case 'leave.month':
+      return {
+        summary: `Mengubah Jadwal Bulanan Terapis ${d.month || row.target_id}: ${num(d.changed)} sel, ${num(d.users)} terapis`,
+        items: [{ label: 'Bulan', value: d.month || row.target_id }, { label: 'Terapis', value: num(d.users) }, { label: 'Sel berubah', value: num(d.changed) }],
+      };
     case 'schedule.create':
       return {
         summary: `Membuat jadwal ${L.user(d.user_id)} untuk ${L.customer(d.customer_id)} (${dayText(d.day)} ${d.start_time || ''})`.trim(),

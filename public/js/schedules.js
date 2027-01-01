@@ -268,11 +268,12 @@ export function scheduleView(main, user, ctx = NO_CTX) {
   }
 
   const addBtn = h('button', { class: 'btn btn--primary', type: 'button', onclick: () => openForm({ schedule: null, workers, ctx, onSaved: () => { page = 1; load(); } }) }, icon('plus', 18), 'Tambah jadwal');
+  const leaveBtn = h('button', { class: 'btn btn--ghost', type: 'button', onclick: () => openRoster({ ctx }) }, 'Jadwal Bulanan Terapis');
   main.append(
     cal.el,
     h('div', { class: 'page-head' },
       h('div', null, h('h1', null, 'Jadwal'), summary),
-      h('div', { class: 'toolbar' }, addBtn)),
+      h('div', { class: 'toolbar' }, leaveBtn, addBtn)),
     h('div', { class: 'quick', role: 'group', 'aria-label': 'Periode cepat' }, h('span', { class: 'label' }, 'Periode cepat'), quickBtns),
     h('div', { class: 'toolbar sch-filters mb' },
       field('Dari tanggal', from), field('Sampai tanggal', to), field('User', userSel), field('Status', statusSel),
@@ -281,6 +282,131 @@ export function scheduleView(main, user, ctx = NO_CTX) {
   syncQuick();
   loadWorkers();
   load();
+}
+
+// ======================= JADWAL BULANAN TERAPIS =======================
+// Pengganti spreadsheet jadwal bulanan: tiap kotak = satu terapis pada satu tanggal. Klik: Masuk -> Libur -> Cuti.
+// Terapis yang libur/cuti tidak bisa diberi jadwal dan tidak dihitung di slot booking WhatsApp.
+const LEAVE_NEXT = { '': 'libur', libur: 'cuti', cuti: '' };
+const LEAVE_TEXT = { '': 'Masuk', libur: 'Libur', cuti: 'Cuti' };
+const WEEKDAY = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+const shiftMonth = (m, n) => { const [y, mo] = m.split('-').map(Number); const d = new Date(Date.UTC(y, mo - 1 + n, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`; };
+const monthTitle = (m) => { const [y, mo] = m.split('-').map(Number); return `${['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'][mo - 1]} ${y}`; };
+
+export function openRoster({ ctx = NO_CTX } = {}) {
+  const gate = createGate(ctx);
+  let month = todayInTz().slice(0, 7);
+  let data = null; // dari server
+  let cells = {}; // salinan yang sedang diubah: { [uid]: { [day]: kind } }
+  let dirty = false;
+
+  const monthIn = h('input', { class: 'input', type: 'month', id: 'ro-month', value: month, 'aria-label': 'Bulan' });
+  const title = h('h2', { class: 'ro-title' }, monthTitle(month));
+  const info = h('p', { class: 'hint', role: 'status' });
+  const err = h('p', { class: 'error', role: 'alert' });
+  const grid = h('div', { class: 'ro-wrap', tabindex: '0', role: 'region', 'aria-label': 'Tabel jadwal bulanan terapis' }, h('p', { class: 'muted' }, 'Memuat…'));
+  const save = h('button', { class: 'btn btn--primary', type: 'button', disabled: true }, 'Simpan');
+  const sundays = h('button', { class: 'btn btn--ghost btn--sm', type: 'button' }, 'Minggu libur semua');
+  const setDirty = (v) => { dirty = v; save.disabled = !v; info.textContent = v ? 'Ada perubahan yang belum disimpan.' : ''; };
+
+  const dayList = () => Array.from({ length: data.days }, (_, i) => `${data.month}-${String(i + 1).padStart(2, '0')}`);
+  const weekday = (day) => new Date(`${day}T12:00:00Z`).getUTCDay();
+  const locked = (uid, day) => day < data.today || ((data.busy[uid] || []).includes(day) && !cells[uid][day]);
+
+  function paint() {
+    const days = dayList();
+    const head = h('tr', null, h('th', { scope: 'col', class: 'ro-name' }, 'Terapis'),
+      days.map((d) => h('th', { scope: 'col', class: `ro-day${weekday(d) === 0 ? ' ro-sun' : ''}${d === data.today ? ' ro-today' : ''}` },
+        h('button', {
+          class: 'ro-head', type: 'button', title: `Klik: semua terapis libur / masuk pada ${fmtLongDay(d)}`,
+          'aria-label': `Ubah semua terapis pada ${fmtLongDay(d)}`, disabled: d < data.today ? true : null,
+          onclick: () => toggleColumn(d),
+        }, h('b', null, String(Number(d.slice(8)))), h('small', null, WEEKDAY[weekday(d)])))),
+      h('th', { scope: 'col', class: 'ro-count' }, 'Masuk'));
+    const body = data.workers.map((w) => {
+      const row = cells[w.id];
+      const work = days.filter((d) => !row[d]).length;
+      return h('tr', null, h('th', { scope: 'row', class: 'ro-name' }, w.name),
+        days.map((d) => {
+          const kind = row[d] || '';
+          const busy = (data.busy[w.id] || []).includes(d);
+          const lock = locked(w.id, d);
+          return h('td', { class: 'ro-cell-td' }, h('button', {
+            class: `ro-cell ro-${kind || 'masuk'}${busy ? ' ro-busy' : ''}${d < data.today ? ' ro-past' : ''}`, type: 'button',
+            disabled: lock ? true : null,
+            title: `${w.name}, ${fmtLongDay(d)}: ${LEAVE_TEXT[kind]}${busy ? ' (sudah ada jadwal)' : ''}`,
+            'aria-label': `${w.name}, ${fmtLongDay(d)}: ${LEAVE_TEXT[kind]}${busy ? ', sudah ada jadwal' : ''}`,
+            onclick: () => { row[d] = LEAVE_NEXT[kind]; if (busy && row[d]) row[d] = ''; setDirty(true); paint(); },
+          }, kind === 'libur' ? 'L' : kind === 'cuti' ? 'C' : (busy ? '•' : '')));
+        }),
+        h('td', { class: 'ro-count' }, String(work)));
+    });
+    grid.replaceChildren(data.workers.length
+      ? h('table', { class: 'ro-table' }, h('caption', { class: 'sr-only' }, `Jadwal bulanan terapis ${monthTitle(data.month)}`), h('thead', null, head), h('tbody', null, body))
+      : emptyState('Belum ada terapis aktif.', 'Tambahkan akun dengan peran User di Akun User.'));
+  }
+
+  function toggleColumn(day) {
+    const open = data.workers.filter((w) => !locked(w.id, day) && !(data.busy[w.id] || []).includes(day));
+    const allOff = open.length && open.every((w) => cells[w.id][day]);
+    for (const w of open) cells[w.id][day] = allOff ? '' : 'libur';
+    if (!open.length) toast('Semua terapis sudah punya jadwal di tanggal itu.', 'err');
+    setDirty(true); paint();
+  }
+
+  sundays.addEventListener('click', () => {
+    if (!data) return;
+    for (const d of dayList()) {
+      if (weekday(d) !== 0) continue;
+      for (const w of data.workers) if (!locked(w.id, d) && !(data.busy[w.id] || []).includes(d) && !cells[w.id][d]) cells[w.id][d] = 'libur';
+    }
+    setDirty(true); paint();
+  });
+
+  async function load(m) {
+    const req = gate.begin();
+    err.textContent = '';
+    try {
+      const r = await api(`/api/staff/leave-month?${new URLSearchParams({ month: m })}`, { signal: req.signal });
+      if (!req.ok()) return;
+      data = r; month = r.month; monthIn.value = month; title.textContent = monthTitle(month);
+      cells = Object.fromEntries(r.workers.map((w) => [w.id, { ...(r.cells[w.id] || {}) }]));
+      setDirty(false); paint();
+    } catch (e) {
+      if (!req.ok() || isAbort(e)) return;
+      grid.replaceChildren(h('p', { class: 'error' }, `Tabel belum bisa dimuat: ${e.message}`));
+    }
+  }
+  async function go(m) {
+    if (!/^\d{4}-\d{2}$/.test(m || '')) { monthIn.value = month; return; }
+    if (dirty && !(await confirmDialog('Perubahan bulan ini belum disimpan. Pindah bulan dan buang perubahan?', { confirmText: 'Buang perubahan', danger: true }))) { monthIn.value = month; return; }
+    load(m);
+  }
+  monthIn.addEventListener('change', () => go(monthIn.value));
+  const prev = h('button', { class: 'btn btn--ghost btn--sm', type: 'button', 'aria-label': 'Bulan sebelumnya', onclick: () => go(shiftMonth(month, -1)) }, '‹');
+  const next = h('button', { class: 'btn btn--ghost btn--sm', type: 'button', 'aria-label': 'Bulan berikutnya', onclick: () => go(shiftMonth(month, 1)) }, '›');
+
+  save.addEventListener('click', async () => {
+    err.textContent = '';
+    await busy([save], async () => {
+      try {
+        const r = await api('/api/staff/leave-month', { method: 'PUT', body: { month, cells } });
+        toast(r.changed ? 'Jadwal bulanan disimpan' : 'Tidak ada perubahan');
+        data = r; cells = Object.fromEntries(r.workers.map((w) => [w.id, { ...(r.cells[w.id] || {}) }]));
+        setDirty(false); paint();
+      } catch (ex) { if (!isAbort(ex)) err.textContent = ex.message; }
+    });
+    save.disabled = !dirty;
+  });
+
+  const content = h('div', { class: 'ro' },
+    h('div', { class: 'ro-bar' }, prev, monthIn, next, title, h('span', { class: 'toolbar__grow' }), sundays),
+    h('p', { class: 'hint' }, 'Klik kotak untuk mengganti: kosong = Masuk, L = Libur, C = Cuti. Klik nomor tanggal untuk meliburkan/memasukkan semua terapis (mis. tanggal merah). Tanda • = sudah ada jadwal (tidak bisa diliburkan). Tanggal yang sudah lewat tidak bisa diubah.'),
+    h('div', { class: 'ro-legend' }, h('span', { class: 'ro-cell ro-masuk' }), 'Masuk', h('span', { class: 'ro-cell ro-libur' }, 'L'), 'Libur', h('span', { class: 'ro-cell ro-cuti' }, 'C'), 'Cuti'),
+    grid, err, info,
+    h('div', { class: 'modal__actions' }, save));
+  openModal({ title: 'Jadwal Bulanan Terapis', content, size: 'roster', onClose: () => gate.cancel() });
+  load(month);
 }
 
 // ======================= LIHAT DETAIL =======================

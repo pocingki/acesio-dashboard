@@ -7,6 +7,7 @@ import { resolveCustomer, ints } from './routes/helpers.js';
 import { createRecords } from './records.js';
 import { requestFingerprint, withIdempotency } from './idempotency.js';
 import { confirmSchedule, formLinksFor } from './customer-forms.js';
+import { assertNotOnLeave } from './leaves.js';
 
 // Logika bisnis jadwal (tanpa HTTP). Dipakai rute staff (Fase 3) dan alur user (Fase 4).
 // Isi catatan (note) dan SOAP tidak pernah masuk log audit.
@@ -216,6 +217,7 @@ export function createSchedule(body, actor, ip = '') {
   const worker = readWorker(body.user_id);
   const day = readDay(body.day);
   if (day < ymd()) throw new HttpError(400, 'Tanggal jadwal tidak boleh sudah lewat');
+  assertNotOnLeave(worker, day);
   const start = readStart(body.start_time);
   if (slotPassed(day, start)) throw new HttpError(400, SLOT_PASSED_MESSAGE, 'SLOT_PASSED');
   const end = readEnd(body.end_time);
@@ -243,7 +245,8 @@ export function updateSchedule(id, body, actor, ip = '') {
   const next = { user_id: cur.user_id, customer_id: cur.customer_id, day: cur.day, start_time: cur.start_time, end_time: cur.end_time, note: cur.note };
   let customerName = cur.customer_name;
   let serviceIds = null;
-  if (body.user_id !== undefined) next.user_id = readWorker(body.user_id).id;
+  let worker = { id: cur.user_id, name: cur.user_name };
+  if (body.user_id !== undefined) { worker = readWorker(body.user_id); next.user_id = worker.id; }
   if (hasCustomerRef(body)) {
     const c = resolveCustomer(body);
     next.customer_id = c.id;
@@ -260,6 +263,8 @@ export function updateSchedule(id, body, actor, ip = '') {
   // Mengubah tanggal atau jam mulai ke waktu yang sudah lewat ditolak; mengubah catatan/layanan/user pada jadwal lama tetap boleh.
   if ((next.day !== cur.day || next.start_time !== cur.start_time) && slotPassed(next.day, next.start_time)) throw new HttpError(400, SLOT_PASSED_MESSAGE, 'SLOT_PASSED');
   if (body.service_ids !== undefined) serviceIds = readServiceIds(body.service_ids);
+  // Pindah ke user lain atau tanggal lain: user itu tidak boleh sedang libur.
+  if (next.user_id !== cur.user_id || next.day !== cur.day) assertNotOnLeave(worker, next.day);
 
   return tx(() => {
     const changed = Object.keys(next).filter((k) => next[k] !== cur[k]);

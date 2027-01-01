@@ -85,3 +85,31 @@
 
 
 .sch-tools { margin: 10px 0 4px; }
+
+/* ---------- Jadwal Bulanan Terapis (libur/cuti) ---------- */
+.modal--roster { width: min(1400px, 100%); }
+.ro { display: grid; gap: 12px; }
+.ro-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ro-bar .input { width: auto; }
+.ro-title { margin: 0 8px; font-size: 1.1rem; }
+.ro-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: .85rem; color: var(--muted); }
+.ro-legend .ro-cell { width: 22px; height: 22px; min-width: 22px; cursor: default; }
+.ro-wrap { overflow: auto; max-height: 65vh; border: 1px solid var(--line); border-radius: 12px; }
+.ro-table { border-collapse: separate; border-spacing: 0; font-size: .85rem; }
+.ro-table th, .ro-table td { border-bottom: 1px solid var(--line); padding: 2px; text-align: center; background: #fff; }
+.ro-table thead th { position: sticky; top: 0; z-index: 2; background: #fff8e1; }
+.ro-table .ro-name { position: sticky; left: 0; z-index: 1; text-align: left; padding: 4px 10px; min-width: 110px; white-space: nowrap; }
+.ro-table thead .ro-name { z-index: 3; }
+.ro-table .ro-sun { background: #fde2e2; }
+.ro-table .ro-today { box-shadow: inset 0 -3px 0 var(--blue-700, #1d4ed8); }
+.ro-head { display: grid; width: 30px; padding: 2px 0; border: 0; background: transparent; cursor: pointer; font: inherit; line-height: 1.1; }
+.ro-head small { color: var(--muted); font-size: .7rem; }
+.ro-head:disabled { cursor: default; opacity: .6; }
+.ro-cell { display: inline-grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: #fff; font-weight: 700; cursor: pointer; font-size: .8rem; }
+.ro-cell.ro-libur { background: #980000; border-color: #980000; }
+.ro-cell.ro-cuti { background: #ff0000; border-color: #ff0000; }
+.ro-cell.ro-busy.ro-masuk { color: var(--blue-700, #1d4ed8); }
+.ro-cell:disabled { cursor: not-allowed; }
+.ro-cell.ro-past { opacity: .45; }
+.ro-cell:focus-visible, .ro-head:focus-visible { outline: 2px solid var(--blue-700, #1d4ed8); outline-offset: 1px; }
+.ro-count { min-width: 56px; font-weight: 600; }
